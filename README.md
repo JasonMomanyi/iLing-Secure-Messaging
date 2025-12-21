@@ -1,5 +1,5 @@
 <div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://www.wallpaperflare.com/social-media-concept-social-networks-and-rainbow-computer-wallpaper-aarzo" />
+<img width="1200" height="475" src="https://www.wallpaperflare.com/social-media-concept-social-networks-and-rainbow-computer-wallpaper-aarzo" />
 </div>
 
 
