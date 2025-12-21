@@ -1,0 +1,8 @@
+
+{
+  "name": "iLing Secure Messenger",
+  "description": "Ephemeral, encrypted messaging platform. Speak without footprints.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

@@ -1,0 +1,8 @@
+name = "iling-secure-messenger"
+compatibility_date = "2024-04-05"
+pages_build_output_dir = "dist/iling-secure-messenger/browser"
+
+[[d1_databases]]
+binding = "DB" # Available in your Functions as env.DB
+database_name = "iling_messages"
+database_id = "6e8b08d3-e573-4df2-8f0b-d48d56ea5188"

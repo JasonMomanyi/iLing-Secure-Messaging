@@ -1,0 +1,98 @@
+
+<div class="flex h-full w-full bg-dark-bg text-gray-200 overflow-hidden relative isolate">
+  
+  <!-- UI Decorations Overlay (Z-50, on top of everything) -->
+  <div class="fixed inset-0 z-50 pointer-events-none overflow-hidden select-none opacity-30"
+       *ngIf="store.theme().decoration !== 'none'">
+       
+       <!-- Spider Web -->
+       <div *ngIf="store.theme().decoration === 'spider-web'" class="w-full h-full opacity-60">
+          <svg class="absolute top-0 right-0 w-80 h-80 text-ephemeral" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 100 100"><path d="M100 0 L50 50 M100 20 L60 50 M100 40 L70 50 M100 60 L80 50 M100 80 L90 50 M20 0 L50 50 M40 0 L55 45 M60 0 L60 40 M80 0 L70 45" /></svg>
+          <svg class="absolute bottom-0 left-0 w-96 h-96 text-gray-500 transform rotate-180" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 100 100"><path d="M100 0 L50 50 M100 20 L60 50 M100 40 L70 50 M100 60 L80 50 M100 80 L90 50" /></svg>
+          <div class="absolute top-1/4 left-10 text-4xl animate-bounce" style="animation-duration: 4s;">🕷️</div>
+       </div>
+
+       <!-- Butterflies -->
+       <div *ngIf="store.theme().decoration === 'butterflies'" class="w-full h-full">
+           <div class="absolute top-10 left-10 text-4xl animate-float">🦋</div>
+           <div class="absolute top-1/3 right-20 text-3xl animate-float" style="animation-delay: 1s;">🦋</div>
+           <div class="absolute bottom-1/4 left-1/4 text-5xl animate-float" style="animation-delay: 2s; opacity: 0.6;">🦋</div>
+           <div class="absolute bottom-10 right-10 text-4xl animate-float" style="animation-delay: 0.5s; filter: hue-rotate(90deg)">🦋</div>
+           <div class="absolute top-1/2 left-1/2 text-2xl animate-float" style="animation-delay: 3s; filter: hue-rotate(180deg)">🦋</div>
+           <div class="absolute top-20 right-1/3 text-xl animate-float" style="animation-delay: 1.5s; filter: hue-rotate(45deg)">🦋</div>
+       </div>
+
+       <!-- Hearts -->
+       <div *ngIf="store.theme().decoration === 'hearts'" class="w-full h-full">
+           <div class="absolute top-10 right-10 text-ephemeral text-6xl opacity-50 animate-pulse-slow">♥</div>
+           <div class="absolute bottom-10 left-10 text-ephemeral text-8xl opacity-30 animate-pulse-slow" style="animation-delay: 1s;">♥</div>
+           <div class="absolute top-1/2 right-1/4 text-ephemeral text-4xl opacity-40 animate-float">♥</div>
+           <div class="absolute top-1/3 left-1/3 text-pink-400 text-5xl opacity-40 animate-float" style="animation-delay: 2s;">💖</div>
+           <div class="absolute bottom-1/3 right-1/3 text-purple-400 text-3xl opacity-50 animate-bounce">💕</div>
+       </div>
+
+       <!-- Music -->
+       <div *ngIf="store.theme().decoration === 'music'" class="w-full h-full">
+           <div class="absolute top-10 left-20 text-5xl animate-bounce text-gray-400">🎵</div>
+           <div class="absolute bottom-40 right-10 text-7xl animate-pulse text-ephemeral opacity-50">🎶</div>
+           <div class="absolute top-1/3 right-1/3 text-4xl animate-float text-gray-500">🎼</div>
+           <div class="absolute bottom-10 left-1/3 text-6xl animate-float text-ephemeral-light" style="animation-delay: 1s;">🎧</div>
+           <div class="absolute top-20 right-20 text-3xl animate-spin-slow text-gray-600">💿</div>
+       </div>
+
+       <!-- Party -->
+       <div *ngIf="store.theme().decoration === 'party'" class="w-full h-full">
+           <div class="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-ephemeral/5 via-transparent to-transparent"></div>
+           <div class="absolute top-10 left-10 text-5xl animate-spin-slow">🎈</div>
+           <div class="absolute top-20 right-20 text-5xl animate-float">🎉</div>
+           <div class="absolute bottom-10 left-1/2 text-6xl animate-bounce">🥂</div>
+           <div class="absolute bottom-1/4 right-1/4 text-4xl animate-pulse">✨</div>
+           <div class="absolute top-1/2 left-10 text-5xl animate-float" style="animation-delay: 1s;">🎊</div>
+       </div>
+
+       <!-- Genius -->
+       <div *ngIf="store.theme().decoration === 'genius'" class="w-full h-full">
+           <div class="absolute top-10 right-10 text-7xl animate-pulse text-yellow-500 opacity-60">💡</div>
+           <svg class="absolute bottom-10 left-10 w-64 h-64 text-gray-500 opacity-20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.384-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
+           <div class="absolute top-1/3 left-1/3 text-2xl font-mono text-ephemeral opacity-50 rotate-12">E = mc²</div>
+           <div class="absolute bottom-1/3 right-1/4 text-4xl animate-bounce">🧠</div>
+           <div class="absolute top-1/4 left-10 text-xl font-serif text-gray-400 opacity-60">π</div>
+       </div>
+
+       <!-- Matrix -->
+       <div *ngIf="store.theme().decoration === 'matrix'" class="w-full h-full font-mono text-state-success opacity-15 text-xs overflow-hidden break-all leading-3">
+           {{ '1001010101110010101001010101001010100111100101'.repeat(200) }}
+       </div>
+
+  </div>
+  
+  <!-- Sidebar (Mobile: Full Width when 'list' active / Desktop: Fixed width) -->
+  <aside class="flex-col transition-transform duration-300 absolute inset-0 z-10 lg:relative lg:w-80 border-r border-dark-surface bg-dark-sidebar"
+         [class.translate-x-0]="store.mobileViewState() === 'list'"
+         [class.-translate-x-full]="store.mobileViewState() === 'chat'"
+         [class.flex]="true"
+         [class.lg:translate-x-0]="true">
+    <app-sidebar 
+      (openSettings)="toggleSettings()"
+      (openGuide)="toggleGuide()">
+    </app-sidebar>
+  </aside>
+
+  <!-- Main Content (Mobile: Slide over / Desktop: Flex Fill) -->
+  <main class="flex-1 flex flex-col relative w-full h-full lg:static bg-transparent z-20 transition-transform duration-300"
+        [class.translate-x-full]="store.mobileViewState() === 'list'"
+        [class.translate-x-0]="store.mobileViewState() === 'chat'"
+        [class.lg:translate-x-0]="true">
+        
+    @if (showSettings) {
+      <app-settings (close)="closeSettings()"></app-settings>
+    } @else {
+      <app-chat-view></app-chat-view>
+    }
+  </main>
+
+  <!-- Global Guide Overlay (Outside Main/Aside to cover all on mobile) -->
+  @if (showGuide) {
+    <app-guide (close)="toggleGuide()"></app-guide>
+  }
+</div>

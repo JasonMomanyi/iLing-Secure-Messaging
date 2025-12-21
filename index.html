@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>iLing | Secure Messenger</title>
+
+  <style>
+    /* Reset & Viewport Fixes */
+    html,
+    body {
+      height: 100dvh;
+      /* Dynamic Viewport Height for mobile browsers */
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #313338;
+      -webkit-tap-highlight-color: transparent;
+      --color-ephemeral-default: 88 101 242;
+      /* Default Fallback */
+      --color-ephemeral-dark: 71 82 196;
+      --color-ephemeral-light: 114 137 218;
+    }
+
+    app-root {
+      display: block;
+      height: 100%;
+      width: 100%;
+    }
+
+    /* Scrollbar Styling */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+      background-color: #2B2D31;
+    }
+
+    ::-webkit-scrollbar-track {
+      background-color: #2B2D31;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background-color: #1A1B1E;
+      border-radius: 4px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: #111214;
+    }
+
+    /* Utilities */
+    .scrollbar-hide::-webkit-scrollbar {
+      display: none;
+    }
+
+    .scrollbar-hide {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+
+
+</head>
+
+<body class="bg-dark-bg text-gray-100 font-sans h-full w-full overflow-hidden antialiased">
+  <app-root></app-root>
+</body>
+
+</html>
