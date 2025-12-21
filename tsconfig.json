@@ -1,5 +1,8 @@
 {
   "compileOnSave": false,
+  "exclude": [
+    "functions"
+  ],
   "compilerOptions": {
     "baseUrl": "./",
     "outDir": "./dist/out-tsc",
