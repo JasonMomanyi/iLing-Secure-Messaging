@@ -25,6 +25,9 @@ interface ContactDao {
 
     @Query("UPDATE contacts SET lastMessage = :lastMsg, lastMessageTime = :ts WHERE recipientHash = :hash")
     suspend fun updatePreview(hash: String, lastMsg: String, ts: Long)
+
+    @Query("UPDATE contacts SET isSecretVault = :vault WHERE recipientHash = :hash")
+    suspend fun setSecretVault(hash: String, vault: Boolean)
 }
 
 @Dao
@@ -58,6 +61,9 @@ interface MessageDao {
 
     @Query("UPDATE messages SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
+
+    @Query("UPDATE messages SET reactionsCsv = :reactionsCsv WHERE id = :id")
+    suspend fun updateReactions(id: String, reactionsCsv: String)
 
     @Query("UPDATE messages SET isBurned = 1, text = 'This message has been burned.' WHERE id = :id")
     suspend fun markBurned(id: String)

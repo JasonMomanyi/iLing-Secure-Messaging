@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,10 +206,16 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
     val activePane by viewModel.activePane.collectAsStateWithLifecycle()
     val showGuide by viewModel.showGuide.collectAsStateWithLifecycle()
     val showProDialog by viewModel.showProDialog.collectAsStateWithLifecycle()
-    val darajaLive by viewModel.darajaLive.collectAsStateWithLifecycle()
-    val currentPaymentOrder by viewModel.currentPaymentOrder.collectAsStateWithLifecycle()
+    val gatewayStatus by viewModel.gatewayStatus.collectAsStateWithLifecycle()
+    val stkSession by viewModel.stkSession.collectAsStateWithLifecycle()
     val paymentBusy by viewModel.paymentBusy.collectAsStateWithLifecycle()
-    val paymentStatusMessage by viewModel.paymentStatusMessage.collectAsStateWithLifecycle()
+    val supportFeedback by viewModel.supportFeedback.collectAsStateWithLifecycle()
+    val activeFolder by viewModel.activeFolder.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val vaultUnlocked by viewModel.vaultUnlocked.collectAsStateWithLifecycle()
+    val decoyLockActive by viewModel.decoyLockActive.collectAsStateWithLifecycle()
+    val replyTarget by viewModel.replyTarget.collectAsStateWithLifecycle()
+    val silentSend by viewModel.silentSend.collectAsStateWithLifecycle()
     val showAddContact by viewModel.showAddContact.collectAsStateWithLifecycle()
     val pendingPairingUri by viewModel.pendingPairingUri.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroup.collectAsStateWithLifecycle()
@@ -259,6 +267,14 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onOpenGuide = { viewModel.setShowGuide(true) },
                         onOpenPro = { viewModel.setShowProDialog(true) },
                         onOpenSettings = viewModel::openSettings,
+                        searchQuery = searchQuery,
+                        activeFolder = activeFolder,
+                        vaultUnlocked = vaultUnlocked,
+                        pairingUri = viewModel.myPairingUri(),
+                        telegramRefCode = viewModel.telegramRefCode(),
+                        onSearchQueryChange = viewModel::setSearchQuery,
+                        onSelectFolder = viewModel::selectFolder,
+                        onUnlockVault = viewModel::unlockVaultWithPin,
                         modifier = Modifier
                             .width(320.dp)
                             .fillMaxHeight()
@@ -273,6 +289,8 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 privacy = privacy,
                                 myFingerprint = viewModel.myFingerprint(),
                                 myRecipientHash = viewModel.myRecipientHash(),
+                                myPairingUri = viewModel.myPairingUri(),
+                                telegramRefCode = viewModel.telegramRefCode(),
                                 onBack = viewModel::backToList,
                                 onOpenPro = { viewModel.setShowProDialog(true) },
                                 onUpdateProfile = viewModel::updateProfile,
@@ -285,6 +303,10 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 onToggleBiometric = viewModel::setBiometricLock,
                                 onChangeDefaultBurn = viewModel::setDefaultBurnMs,
                                 onUpdateRelayUrl = viewModel::updateRelayUrl,
+                                onUpdateBackupRelayUrl = viewModel::updateBackupRelayUrl,
+                                onSetVaultPin = viewModel::setVaultPin,
+                                onActivateDecoy = { viewModel.setDecoyLock(true) },
+                                onRotateIdentity = viewModel::rotateSessionIdentity,
                                 onExportBackup = viewModel::exportBackup,
                                 onImportBackup = viewModel::importBackup
                             )
@@ -306,7 +328,15 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 onBurnMessage = viewModel::burnMessage,
                                 onWipeAll = viewModel::wipeAll,
                                 onVerifyContact = { viewModel.openVerifyDialog(it) },
-                                onOpenPro = { viewModel.setShowProDialog(true) }
+                                onOpenPro = { viewModel.setShowProDialog(true) },
+                                replyTarget = replyTarget,
+                                silentSend = silentSend,
+                                telegramRefCode = viewModel.telegramRefCode(),
+                                onSetReplyTarget = viewModel::setReplyTarget,
+                                onToggleSilentSend = viewModel::toggleSilentSend,
+                                onSendReaction = viewModel::sendReaction,
+                                onToggleSecretVault = viewModel::toggleContactSecretVault,
+                                onActivateDecoyLock = { viewModel.setDecoyLock(true) }
                             )
                         }
                     }
@@ -328,7 +358,15 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onOpenTransport = { viewModel.setShowTransportSheet(true) },
                         onOpenGuide = { viewModel.setShowGuide(true) },
                         onOpenPro = { viewModel.setShowProDialog(true) },
-                        onOpenSettings = viewModel::openSettings
+                        onOpenSettings = viewModel::openSettings,
+                        searchQuery = searchQuery,
+                        activeFolder = activeFolder,
+                        vaultUnlocked = vaultUnlocked,
+                        pairingUri = viewModel.myPairingUri(),
+                        telegramRefCode = viewModel.telegramRefCode(),
+                        onSearchQueryChange = viewModel::setSearchQuery,
+                        onSelectFolder = viewModel::selectFolder,
+                        onUnlockVault = viewModel::unlockVaultWithPin
                     )
                     ActivePane.CHAT -> ChatScreen(
                         conversation = activeConv,
@@ -347,7 +385,15 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onBurnMessage = viewModel::burnMessage,
                         onWipeAll = viewModel::wipeAll,
                         onVerifyContact = { viewModel.openVerifyDialog(it) },
-                        onOpenPro = { viewModel.setShowProDialog(true) }
+                        onOpenPro = { viewModel.setShowProDialog(true) },
+                        replyTarget = replyTarget,
+                        silentSend = silentSend,
+                        telegramRefCode = viewModel.telegramRefCode(),
+                        onSetReplyTarget = viewModel::setReplyTarget,
+                        onToggleSilentSend = viewModel::toggleSilentSend,
+                        onSendReaction = viewModel::sendReaction,
+                        onToggleSecretVault = viewModel::toggleContactSecretVault,
+                        onActivateDecoyLock = { viewModel.setDecoyLock(true) }
                     )
                     ActivePane.SETTINGS -> SettingsScreen(
                         profile = profile,
@@ -356,6 +402,8 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         privacy = privacy,
                         myFingerprint = viewModel.myFingerprint(),
                         myRecipientHash = viewModel.myRecipientHash(),
+                        myPairingUri = viewModel.myPairingUri(),
+                        telegramRefCode = viewModel.telegramRefCode(),
                         onBack = viewModel::backToList,
                         onOpenPro = { viewModel.setShowProDialog(true) },
                         onUpdateProfile = viewModel::updateProfile,
@@ -368,6 +416,10 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onToggleBiometric = viewModel::setBiometricLock,
                         onChangeDefaultBurn = viewModel::setDefaultBurnMs,
                         onUpdateRelayUrl = viewModel::updateRelayUrl,
+                        onUpdateBackupRelayUrl = viewModel::updateBackupRelayUrl,
+                        onSetVaultPin = viewModel::setVaultPin,
+                        onActivateDecoy = { viewModel.setDecoyLock(true) },
+                        onRotateIdentity = viewModel::rotateSessionIdentity,
                         onExportBackup = viewModel::exportBackup,
                         onImportBackup = viewModel::importBackup
                     )
@@ -379,6 +431,41 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                 preset = theme.decoration,
                 accentColor = MaterialTheme.colorScheme.primary
             )
+
+            // One-Tap Decoy Scratchpad Cover Screen
+            if (decoyLockActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0B0F17))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF131A26))
+                            .padding(22.dp)
+                    ) {
+                        Text("FOCUS SCRATCHPAD", color = Color.Gray, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text("25:00", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 36.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "• Review Q4 distributed sync checklist\n• Verify local storage quotas",
+                            color = Color.LightGray,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { viewModel.setDecoyLock(false) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Resume Workspace")
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -431,13 +518,15 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
     if (showProDialog) {
         ProWalletDialog(
             proState = proState,
-            darajaLive = darajaLive,
-            currentOrder = currentPaymentOrder,
+            gatewayStatus = gatewayStatus,
+            stkSession = stkSession,
             busy = paymentBusy,
-            statusMessage = paymentStatusMessage,
-            onCreateOrder = viewModel::createPaymentOrder,
-            onConfirmReference = viewModel::confirmPaymentReference,
-            onActivateSandbox = viewModel::activateSandboxPass,
+            supportFeedback = supportFeedback,
+            pairingUri = viewModel.myPairingUri(),
+            telegramRefCode = viewModel.telegramRefCode(),
+            onInitiateStk = viewModel::initiateStkPush,
+            onVerifyLicenseKey = viewModel::verifyLicenseKey,
+            onSubmitSupport = viewModel::submitSupportTicket,
             onResetPro = viewModel::resetProPass,
             onShowMessage = viewModel::notifyMessage,
             onDismiss = { viewModel.setShowProDialog(false) }

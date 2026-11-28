@@ -13,6 +13,7 @@ export class TransportService {
   private crypto = inject(CryptoService);
 
   private relayUrl = this.loadInitialRelayUrl();
+  private backupRelayUrl = localStorage.getItem('iling_backup_relay_url')?.trim().replace(/\/+$/, '') || '';
   private bleChar: any | null = null;
   private bleDeviceName = signal<string>('');
   private broadcast: BroadcastChannel | null = null;
@@ -60,6 +61,26 @@ export class TransportService {
     } else {
       localStorage.removeItem('iling_relay_url');
     }
+  }
+
+  getBackupRelayUrl(): string {
+    return this.backupRelayUrl;
+  }
+
+  setBackupRelayUrl(url: string): void {
+    this.backupRelayUrl = url.trim().replace(/\/+$/, '');
+    if (this.backupRelayUrl) {
+      localStorage.setItem('iling_backup_relay_url', this.backupRelayUrl);
+    } else {
+      localStorage.removeItem('iling_backup_relay_url');
+    }
+  }
+
+  private getRelayEndpoints(): string[] {
+    const primary = this.getRelayEndpoint();
+    if (!this.backupRelayUrl) return [primary];
+    const backup = `${this.backupRelayUrl}/api/messages`;
+    return backup === primary ? [primary] : [primary, backup];
   }
 
   getBleConnectedName(): string {
@@ -167,56 +188,72 @@ export class TransportService {
   }
 
   async uploadToRelay(msg: SealedEnvelope): Promise<boolean> {
-    try {
-      const res = await fetch(this.getRelayEndpoint(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(msg),
-      });
-      this.relayStatus.set(res.ok ? 'Relay Online' : `Relay HTTP ${res.status}`);
-      return res.ok;
-    } catch {
-      this.relayStatus.set('Relay Unreachable');
-      return false;
+    for (const [idx, endpoint] of this.getRelayEndpoints().entries()) {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(msg),
+        });
+        if (res.ok) {
+          this.relayStatus.set(idx === 0 ? 'Relay Online' : 'Backup Relay Online');
+          return true;
+        }
+        this.relayStatus.set(`Relay HTTP ${res.status}`);
+      } catch {
+        // Fall through to backup relay if configured
+      }
     }
+    this.relayStatus.set('Relay Unreachable');
+    return false;
   }
 
   async pollRelay(myHash: string): Promise<SealedEnvelope[]> {
-    try {
-      const res = await fetch(`${this.getRelayEndpoint()}?recipient_hash=${encodeURIComponent(myHash)}`);
-      if (!res.ok) {
+    for (const [idx, endpoint] of this.getRelayEndpoints().entries()) {
+      try {
+        const res = await fetch(`${endpoint}?recipient_hash=${encodeURIComponent(myHash)}`);
+        if (res.ok) {
+          this.relayStatus.set(idx === 0 ? 'Relay Online' : 'Backup Relay Online');
+          return (await res.json()) as SealedEnvelope[];
+        }
         this.relayStatus.set(`Relay HTTP ${res.status}`);
-        return [];
+      } catch {
+        // Fall through to backup relay if configured
       }
-      this.relayStatus.set('Relay Online');
-      return (await res.json()) as SealedEnvelope[];
-    } catch {
-      this.relayStatus.set('Relay Offline');
-      return [];
     }
+    this.relayStatus.set('Relay Offline');
+    return [];
   }
 
   async deleteFromRelay(id: string): Promise<boolean> {
-    try {
-      const res = await fetch(`${this.getRelayEndpoint()}?id=${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-      return res.ok;
-    } catch {
-      return false;
+    for (const endpoint of this.getRelayEndpoints()) {
+      try {
+        const res = await fetch(`${endpoint}?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+        if (res.ok) return true;
+      } catch {
+        // Try backup endpoint
+      }
     }
+    return false;
   }
 
   async pingRelay(): Promise<boolean> {
-    try {
-      const res = await fetch(`${this.getRelayEndpoint()}?recipient_hash=healthcheck`);
-      const ok = res.ok;
-      this.relayStatus.set(ok ? 'Relay Online (200 OK)' : `Relay HTTP ${res.status}`);
-      return ok;
-    } catch {
-      this.relayStatus.set('Relay Offline');
-      return false;
+    for (const [idx, endpoint] of this.getRelayEndpoints().entries()) {
+      try {
+        const res = await fetch(`${endpoint}?recipient_hash=healthcheck`);
+        if (res.ok) {
+          this.relayStatus.set(idx === 0 ? 'Relay Online (200 OK)' : 'Backup Relay Online (200 OK)');
+          return true;
+        }
+        this.relayStatus.set(`Relay HTTP ${res.status}`);
+      } catch {
+        // Try backup endpoint
+      }
     }
+    this.relayStatus.set('Relay Offline');
+    return false;
   }
 
   /**

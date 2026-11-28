@@ -104,4 +104,25 @@ class ProtocolCodecTest {
         assertEquals(1, outbox.pruneExpired(16_000L));
         assertEquals(0, outbox.size());
     }
+
+    @Test
+    void richMessageAndReactionRoundTrip() {
+        String encoded = RichMessageCodec.encode("Meet at 8 ||behind gate||", "msg-99", "Bob", "Where?", true, 256);
+        assertTrue(encoded.startsWith("::tg1::"));
+        RichMessageCodec.DecodedBody decoded = RichMessageCodec.decode(encoded);
+        assertEquals("Meet at 8 ||behind gate||", decoded.getText());
+        assertEquals("msg-99", decoded.getReplyToId());
+        assertEquals("Bob", decoded.getReplyToAlias());
+        assertEquals("Where?", decoded.getReplyToSnippet());
+        assertTrue(decoded.isSilent());
+
+        IdentityKeyPair alice = IdentityKeyPair.generate();
+        IdentityKeyPair bob = IdentityKeyPair.generate();
+        SealedEnvelope reactEnv = ProtocolCodec.sealControlPacket(
+                MessageKind.REACTION, "msg-99", alice, bob.toPeerIdentity(), "Alice", "@alice", "", "❤️", 2000L, 120_000L
+        );
+        ProtocolCodec.OpenedPacket opened = ProtocolCodec.openEnvelope(bob, reactEnv);
+        assertEquals(MessageKind.REACTION, opened.getPayload().getKind());
+        assertEquals("❤️", opened.getPayload().getBody());
+    }
 }

@@ -13,6 +13,7 @@ export enum MessageKind {
   BURN_NOTIFY = 5,
   SCREENSHOT_ALERT = 6,
   HANDSHAKE_HELLO = 7,
+  REACTION = 8,
 }
 
 export interface PeerIdentity {
@@ -166,6 +167,70 @@ export class CryptoService {
 
   async getRecipientHash(): Promise<string> {
     return (await this.initialize()).recipientHash;
+  }
+
+  async rotateIdentity(): Promise<LocalIdentity> {
+    const xKeys = x25519.keygen();
+    const edKeys = ed25519.keygen();
+    const fresh = this.buildLocalIdentity(xKeys.secretKey, edKeys.secretKey);
+    this.saveLocalIdentity(fresh);
+    this.initPromise = Promise.resolve(fresh);
+    return fresh;
+  }
+
+  encodeRichBody(
+    text: string,
+    opts?: { replyToId?: string; replyToAlias?: string; replyToSnippet?: string; silent?: boolean; padBlockBytes?: number }
+  ): string {
+    const safeText = text || '';
+    const replyId = (opts?.replyToId || '').trim();
+    const silent = Boolean(opts?.silent);
+    const padBlock = opts?.padBlockBytes || 0;
+    if (!replyId && !silent && padBlock <= 0) return safeText;
+
+    const params = new URLSearchParams();
+    if (replyId) {
+      params.set('r', replyId);
+      params.set('a', opts?.replyToAlias || '');
+      params.set('q', (opts?.replyToSnippet || '').slice(0, 90));
+    }
+    if (silent) params.set('s', '1');
+
+    const encodeHeader = (q: string) => `::tg1::${this.toBase64(new TextEncoder().encode(q))}\n${safeText}`;
+    let out = encodeHeader(params.toString());
+    if (padBlock > 0) {
+      const len = new TextEncoder().encode(out).length;
+      const rem = len % padBlock;
+      const needed = rem === 0 ? 0 : padBlock - rem;
+      const padChars = Math.max(0, Math.floor((needed * 3) / 4));
+      if (padChars > 0) {
+        params.set('p', 'x'.repeat(padChars));
+        out = encodeHeader(params.toString());
+      }
+    }
+    return out;
+  }
+
+  decodeRichBody(raw: string): { text: string; replyToId: string; replyToAlias: string; replyToSnippet: string; silent: boolean } {
+    if (!raw || !raw.startsWith('::tg1::')) {
+      return { text: raw || '', replyToId: '', replyToAlias: '', replyToSnippet: '', silent: false };
+    }
+    const nl = raw.indexOf('\n');
+    if (nl < 0) return { text: raw, replyToId: '', replyToAlias: '', replyToSnippet: '', silent: false };
+    try {
+      const b64 = raw.slice(7, nl);
+      const query = new TextDecoder().decode(this.fromBase64(b64));
+      const params = new URLSearchParams(query);
+      return {
+        text: raw.slice(nl + 1),
+        replyToId: params.get('r') || '',
+        replyToAlias: params.get('a') || '',
+        replyToSnippet: params.get('q') || '',
+        silent: params.get('s') === '1',
+      };
+    } catch {
+      return { text: raw, replyToId: '', replyToAlias: '', replyToSnippet: '', silent: false };
+    }
   }
 
   async getPairingUri(alias: string, handle: string, endpointHint: string): Promise<string> {

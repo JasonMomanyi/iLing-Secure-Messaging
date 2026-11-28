@@ -15,7 +15,8 @@ data class ContactEntity(
     val status: String = "online",
     val lastMessage: String = "",
     val lastMessageTime: Long = 0L,
-    val endpointHint: String = ""
+    val endpointHint: String = "",
+    val isSecretVault: Boolean = false
 ) {
     val initials: String
         get() = name.trim().split(Regex("\\s+"))
@@ -53,5 +54,10 @@ data class MessageEntity(
     val expiryDurationMs: Long,
     val expiresAtMs: Long,
     val status: String, // QUEUED, SENT, DELIVERED, READ, EXPIRED
-    val isBurned: Boolean = false
+    val isBurned: Boolean = false,
+    val replyToId: String = "",
+    val replyToAlias: String = "",
+    val replyToSnippet: String = "",
+    val isSilent: Boolean = false,
+    val reactionsCsv: String = ""
 )

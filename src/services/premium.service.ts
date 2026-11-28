@@ -1,428 +1,341 @@
 import { Injectable, computed, effect, signal } from '@angular/core';
 import { TransportService } from './transport.service';
 
-export type PaymentMethodId =
-  | 'mpesa_kenya'
-  | 'airtel_kenya'
-  | 'card_global'
-  | 'paypal_global'
-  | 'crypto_usdt';
+export type SubscriptionTier = 'free' | 'pro' | 'max';
 
-export type ProPlanId = 'test_pass' | 'pro_monthly' | 'pro_lifetime';
-
-export interface ProPlan {
-  id: ProPlanId;
-  label: string;
-  tagline: string;
+export interface TierSpec {
+  id: 'pro' | 'max';
+  name: string;
+  priceLabel: string;
   kesAmount: number;
-  usdAmount: number;
-  durationDays: number;
+  billing: string;
+  badge: string;
+  features: readonly string[];
 }
 
-export interface PaymentMethodOption {
-  id: PaymentMethodId;
-  label: string;
-  countryTag: string;
-  subtitle: string;
-  minLabel: string;
-}
-
-export interface PaymentOrderSummary {
-  id: string;
-  planId: string;
-  method: string;
-  amountKes: number;
-  amountUsd: number;
-  status: string;
-  mode: string;
-  merchantDisplay: string;
-  instruction: string;
-  reference?: string;
-}
-
-export interface ProEntitlement {
-  active: boolean;
-  planId: ProPlanId;
-  planLabel: string;
-  passToken: string;
-  orderId: string;
+export interface LicenseState {
+  tier: SubscriptionTier;
+  planName: string;
+  licenseKey: string;
   expiresAtMs: number;
   sandbox: boolean;
 }
 
-export const DEVELOPER_INFO = {
-  name: 'Jason Momanyi',
+export interface StkSessionState {
+  sessionId: string;
+  gateway: string;
+  status: 'idle' | 'pending' | 'confirmed' | 'failed';
+  message: string;
+  sandbox: boolean;
+}
+
+export const COMMUNITY_LINKS = {
+  developerName: 'Jason Momanyi',
   websiteUrl: 'https://jasonmomanyi.co.ke',
-  websiteDisplay: 'jasonmomanyi.co.ke',
-  discordUserId: '1092210946547654730',
   discordProfileUrl: 'https://discord.com/users/1092210946547654730',
   discordServerUrl: 'https://discord.gg/TaSkJfsf57',
   latestReleaseUrl: 'https://github.com/JasonMomanyi/iLing-Secure-Messaging/releases/latest',
+  webOrigin: 'https://iling-secure-v1.pages.dev',
 } as const;
 
-export const TEST_MERCHANT_PAYMENT = {
-  localNumber: '0794463828',
-  msisdn: '254794463828',
-  displayNumber: '+254 794 463 828',
-  fxKesPerUsd: 130,
-  minKes: 10,
-  minUsd: 0.08,
-} as const;
-
-export const PRO_PLANS: ProPlan[] = [
+export const TIER_SPECS: readonly TierSpec[] = [
   {
-    id: 'test_pass',
-    label: 'Test Service Pass',
-    tagline: '7-day Pro unlock • Verifies direct KES flow',
-    kesAmount: 10,
-    usdAmount: 0.08,
-    durationDays: 7,
+    id: 'pro',
+    name: 'iLing Pro',
+    priceLabel: 'KES 200',
+    kesAmount: 200,
+    billing: 'One-Time License',
+    badge: 'PRO',
+    features: [
+      '1.2s priority cloud relay & 100 DTN outbox slots',
+      'Fixed 256B traffic-analysis block padding',
+      '5s / 10s Stealth Burn & 30-Day Archive timers',
+      'One-tap Decoy Vault Lock screen cover',
+      'Zero-identity Anonymous License Key restore',
+    ],
   },
   {
-    id: 'pro_monthly',
-    label: 'iLing Pro Monthly',
-    tagline: '1.2s priority relay, 5s stealth burn & Pro vault badge',
-    kesAmount: 259,
-    usdAmount: 1.99,
-    durationDays: 30,
-  },
-  {
-    id: 'pro_lifetime',
-    label: 'iLing Vault Lifetime',
-    tagline: 'Permanent Pro unlock across updates & backups',
-    kesAmount: 1299,
-    usdAmount: 9.99,
-    durationDays: 3650,
+    id: 'max',
+    name: 'iLing Max',
+    priceLabel: 'KES 800 / yr',
+    kesAmount: 800,
+    billing: 'Yearly + Active Support',
+    badge: 'MAX',
+    features: [
+      'Everything in Pro included',
+      'Active Developer Support desk (Telegram & Discord priority)',
+      'Biometric/PIN-locked Secret Chat Vault folder',
+      'Forward-Secrecy Key Rotation & Backup Relay failover',
+      'Silent Send (no sound) & priority Telegram bridge',
+    ],
   },
 ];
 
-export const PAYMENT_METHODS: PaymentMethodOption[] = [
-  {
-    id: 'mpesa_kenya',
-    label: 'Safaricom M-Pesa',
-    countryTag: 'Kenya KE',
-    subtitle: 'Direct Send Money to 0794463828 or Daraja STK Push',
-    minLabel: 'Min 0.08 USD = 10 KES',
-  },
-  {
-    id: 'airtel_kenya',
-    label: 'Airtel Money',
-    countryTag: 'Kenya KE',
-    subtitle: 'Instant mobile money transfer to +254 794 463 828',
-    minLabel: 'Min 0.08 USD = 10 KES',
-  },
-  {
-    id: 'card_global',
-    label: 'Visa / Mastercard / Google Pay',
-    countryTag: 'Global',
-    subtitle: 'International debit, credit & mobile wallet cards',
-    minLabel: 'USD / KES auto-FX',
-  },
-  {
-    id: 'paypal_global',
-    label: 'PayPal Express / Xoom',
-    countryTag: 'Global',
-    subtitle: 'PayPal account transfer or Xoom mobile pickup',
-    minLabel: 'USD / KES',
-  },
-  {
-    id: 'crypto_usdt',
-    label: 'Crypto (USDT TRC-20 / BTC)',
-    countryTag: 'Zero-KYC',
-    subtitle: 'Permissionless stablecoin or Lightning settlement',
-    minLabel: 'Privacy settlement',
-  },
-];
-
-const STORAGE_PRO = 'iling_pro_v1';
+const STORAGE_LICENSE = 'iling_license_v3';
 
 @Injectable({
   providedIn: 'root',
 })
 export class PremiumService {
-  readonly developer = DEVELOPER_INFO;
-  readonly merchant = TEST_MERCHANT_PAYMENT;
-  readonly plans = PRO_PLANS;
-  readonly methods = PAYMENT_METHODS;
+  readonly community = COMMUNITY_LINKS;
+  readonly tiers = TIER_SPECS;
 
-  readonly entitlement = signal<ProEntitlement>(this.loadEntitlement());
-  readonly darajaLive = signal<boolean>(false);
-  readonly currentOrder = signal<PaymentOrderSummary | null>(null);
-  readonly recentOrders = signal<any[]>([]);
+  readonly license = signal<LicenseState>(this.loadLicense());
+  readonly stkConfigured = signal<boolean>(false);
+  readonly activeGateway = signal<string>('sandbox_ready');
+  readonly stkSession = signal<StkSessionState>({
+    sessionId: '',
+    gateway: '',
+    status: 'idle',
+    message: '',
+    sandbox: false,
+  });
   readonly busy = signal<boolean>(false);
-  readonly statusMessage = signal<string>('');
   readonly errorMessage = signal<string>('');
+  readonly supportResult = signal<string>('');
+
+  private pollHandle: ReturnType<typeof setInterval> | null = null;
+
+  readonly activeTier = computed<SubscriptionTier>(() => {
+    const cur = this.license();
+    if (cur.tier === 'free') return 'free';
+    if (cur.tier === 'pro') return 'pro';
+    return cur.expiresAtMs > Date.now() ? 'max' : 'free';
+  });
 
   readonly isPro = computed(() => {
-    const ent = this.entitlement();
-    return ent.active && ent.expiresAtMs > Date.now();
+    const t = this.activeTier();
+    return t === 'pro' || t === 'max';
   });
+
+  readonly isMax = computed(() => this.activeTier() === 'max');
 
   constructor(private transportSvc: TransportService) {
     effect(() => {
-      localStorage.setItem(STORAGE_PRO, JSON.stringify(this.entitlement()));
+      localStorage.setItem(STORAGE_LICENSE, JSON.stringify(this.license()));
     });
   }
 
   private apiBase(): string {
     const url = this.transportSvc.getRelayDisplayUrl().replace(/\/+$/, '');
-    return url.startsWith('http') ? url : 'https://iling-secure-v1.pages.dev';
+    return url.startsWith('http') ? url : COMMUNITY_LINKS.webOrigin;
   }
 
-  async refreshFromServer(recipientHash: string): Promise<void> {
-    if (!recipientHash) return;
+  async checkGatewayStatus(): Promise<void> {
     try {
-      const res = await fetch(
-        `${this.apiBase()}/api/payments?recipient_hash=${encodeURIComponent(recipientHash)}`
-      );
+      const res = await fetch(`${this.apiBase()}/api/payments`);
       if (!res.ok) return;
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) return;
       const data = await res.json();
-      this.darajaLive.set(Boolean(data?.darajaLive));
-      if (Array.isArray(data?.recentOrders)) {
-        this.recentOrders.set(data.recentOrders);
-      }
-      if (data?.activePass?.active && Number(data.activePass.expires_at) > Date.now()) {
-        const planId = (data.activePass.plan_id || 'test_pass') as ProPlanId;
-        const plan = PRO_PLANS.find((p) => p.id === planId) || PRO_PLANS[0];
-        this.entitlement.set({
-          active: true,
-          planId,
-          planLabel: plan.label,
-          passToken: String(data.activePass.pass_token || ''),
-          orderId: String(data.activePass.order_id || ''),
-          expiresAtMs: Number(data.activePass.expires_at),
-          sandbox: String(data.activePass.order_id || '').startsWith('SANDBOX-'),
-        });
-      }
+      this.stkConfigured.set(Boolean(data?.stkConfigured));
+      this.activeGateway.set(String(data?.gateway || 'sandbox_ready'));
     } catch {
-      // Preserve offline/local state cleanly
+      // Keep cached status cleanly
     }
   }
 
-  async createOrder(params: {
-    recipientHash: string;
-    planId: ProPlanId;
-    method: PaymentMethodId;
-    amountKes: number;
-    phone: string;
-  }): Promise<PaymentOrderSummary | null> {
+  async initiateStkPush(tierId: 'pro' | 'max', phone: string, sandboxFallback = false): Promise<boolean> {
+    this.stopPolling();
     this.busy.set(true);
     this.errorMessage.set('');
-    this.statusMessage.set('');
     try {
       const res = await fetch(`${this.apiBase()}/api/payments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'create_intent',
-          recipient_hash: params.recipientHash,
-          plan_id: params.planId,
-          method: params.method,
-          amount_kes: params.amountKes,
-          phone: params.phone,
+          action: 'initiate_stk',
+          plan_id: tierId,
+          phone: phone.trim(),
+          sandbox_fallback: sandboxFallback,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        this.errorMessage.set(data?.error || 'Could not initialize payment order');
-        return null;
-      }
-      const order: PaymentOrderSummary = {
-        id: data.orderId,
-        planId: data.planId,
-        method: params.method,
-        amountKes: Number(data.amountKes),
-        amountUsd: Number(data.amountUsd),
-        status: data.status || 'pending',
-        mode: data.mode || 'direct_send_money',
-        merchantDisplay: data.merchantDisplay || TEST_MERCHANT_PAYMENT.displayNumber,
-        instruction: data.instruction || '',
-      };
-      this.currentOrder.set(order);
-      this.statusMessage.set(order.instruction);
-      return order;
-    } catch {
-      // Offline resilient fallback when testing locally without relay connectivity
-      const plan = PRO_PLANS.find((p) => p.id === params.planId) || PRO_PLANS[0];
-      const fallbackOrder: PaymentOrderSummary = {
-        id: 'LOCAL-' + Math.random().toString(36).slice(2, 8).toUpperCase(),
-        planId: plan.id,
-        method: params.method,
-        amountKes: params.amountKes,
-        amountUsd: Number((params.amountKes / TEST_MERCHANT_PAYMENT.fxKesPerUsd).toFixed(2)),
-        status: 'pending',
-        mode: 'direct_send_money',
-        merchantDisplay: TEST_MERCHANT_PAYMENT.displayNumber,
-        instruction: `Send ${params.amountKes} KES directly via M-Pesa / mobile money to ${TEST_MERCHANT_PAYMENT.localNumber} (${TEST_MERCHANT_PAYMENT.displayNumber}), then enter your transaction code below.`,
-      };
-      this.currentOrder.set(fallbackOrder);
-      this.statusMessage.set(fallbackOrder.instruction);
-      return fallbackOrder;
-    } finally {
-      this.busy.set(false);
-    }
-  }
-
-  async confirmPaymentReference(recipientHash: string, orderId: string, rawProof: string): Promise<boolean> {
-    this.busy.set(true);
-    this.errorMessage.set('');
-    try {
-      if (orderId.startsWith('LOCAL-')) {
-        const localParsed = this.validateLocalReference(this.currentOrder()?.method || 'mpesa_kenya', rawProof);
-        if (!localParsed.ok) {
-          this.errorMessage.set(localParsed.error || 'Invalid transaction reference');
-          return false;
-        }
-        const plan = PRO_PLANS.find((p) => p.id === this.currentOrder()?.planId) || PRO_PLANS[0];
-        this.entitlement.set({
-          active: true,
-          planId: plan.id,
-          planLabel: plan.label,
-          passToken: `ILPRO-${plan.id.toUpperCase()}-${localParsed.ref}`,
-          orderId,
-          expiresAtMs: Date.now() + plan.durationDays * 86_400_000,
-          sandbox: false,
-        });
-        this.currentOrder.update((o) => (o ? { ...o, status: 'confirmed', reference: localParsed.ref } : null));
-        this.statusMessage.set(`${plan.label} activated!`);
-        return true;
-      }
-
-      const res = await fetch(`${this.apiBase()}/api/payments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'confirm_reference',
-          recipient_hash: recipientHash,
-          order_id: orderId,
-          reference: rawProof,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        this.errorMessage.set(data?.error || 'Verification failed');
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        this.errorMessage.set('Payments endpoint unavailable on this relay URL.');
         return false;
       }
-
-      const planId = (data.planId || 'test_pass') as ProPlanId;
-      this.entitlement.set({
-        active: true,
-        planId,
-        planLabel: String(data.planLabel || 'iLing Pro'),
-        passToken: String(data.passToken),
-        orderId: String(data.orderId),
-        expiresAtMs: Number(data.expiresAtMs),
-        sandbox: false,
+      const data = await res.json();
+      if (!res.ok) {
+        if (data?.code === 'GATEWAY_NOT_CONFIGURED') {
+          this.stkConfigured.set(false);
+          this.errorMessage.set('Live M-Pesa gateway awaiting server secrets. Use Sandbox STK Preview below to test.');
+        } else {
+          this.errorMessage.set(data?.error || 'Could not trigger M-Pesa STK Push');
+        }
+        return false;
+      }
+      this.stkSession.set({
+        sessionId: String(data.sessionId),
+        gateway: String(data.gateway || 'daraja'),
+        status: 'pending',
+        message: String(data.message || 'Check your phone to enter M-Pesa PIN.'),
+        sandbox: Boolean(data.sandbox),
       });
-      this.currentOrder.update((o) => (o ? { ...o, status: 'confirmed', reference: data.reference } : null));
-      this.statusMessage.set(`Verified ref ${data.reference}. ${data.planLabel} unlocked!`);
-      await this.refreshFromServer(recipientHash);
+      this.startPolling(String(data.sessionId));
       return true;
     } catch {
-      this.errorMessage.set('Could not reach payment verification endpoint. Check connection.');
+      this.errorMessage.set('Network error reaching STK endpoint.');
       return false;
     } finally {
       this.busy.set(false);
     }
   }
 
-  async activateSandboxPass(recipientHash: string, planId: ProPlanId): Promise<void> {
+  private startPolling(sessionId: string): void {
+    this.stopPolling();
+    let ticks = 0;
+    this.pollHandle = setInterval(async () => {
+      ticks++;
+      if (ticks > 36) {
+        this.stopPolling();
+        this.stkSession.update((s) => ({ ...s, status: 'failed', message: 'STK prompt timed out.' }));
+        return;
+      }
+      try {
+        const res = await fetch(`${this.apiBase()}/api/payments?session_id=${encodeURIComponent(sessionId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === 'confirmed' && data.licenseKey) {
+          this.stopPolling();
+          const tier = (data.tier === 'max' ? 'max' : 'pro') as SubscriptionTier;
+          this.license.set({
+            tier,
+            planName: String(data.planName || (tier === 'max' ? 'iLing Max' : 'iLing Pro')),
+            licenseKey: String(data.licenseKey),
+            expiresAtMs: Number(data.expiresAtMs || Date.now() + 365 * 86400_000),
+            sandbox: Boolean(data.sandbox),
+          });
+          this.stkSession.set({
+            sessionId,
+            gateway: this.stkSession().gateway,
+            status: 'confirmed',
+            message: String(data.resultDesc || 'Payment confirmed and license unlocked.'),
+            sandbox: Boolean(data.sandbox),
+          });
+        } else if (data.status === 'failed') {
+          this.stopPolling();
+          this.stkSession.update((s) => ({
+            ...s,
+            status: 'failed',
+            message: String(data.resultDesc || 'STK payment cancelled or failed.'),
+          }));
+        } else if (data.resultDesc) {
+          this.stkSession.update((s) => ({ ...s, message: String(data.resultDesc) }));
+        }
+      } catch {
+        // Retry next tick
+      }
+    }, 1800);
+  }
+
+  stopPolling(): void {
+    if (this.pollHandle !== null) {
+      clearInterval(this.pollHandle);
+      this.pollHandle = null;
+    }
+  }
+
+  async verifyLicenseKey(rawKey: string): Promise<boolean> {
     this.busy.set(true);
     this.errorMessage.set('');
-    const plan = PRO_PLANS.find((p) => p.id === planId) || PRO_PLANS[0];
     try {
       const res = await fetch(`${this.apiBase()}/api/payments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'activate_sandbox',
-          recipient_hash: recipientHash,
-          plan_id: planId,
+          action: 'verify_license',
+          license_key: rawKey.trim(),
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        this.entitlement.set({
-          active: true,
-          planId,
-          planLabel: String(data.planLabel || plan.label),
-          passToken: String(data.passToken),
-          orderId: String(data.orderId),
-          expiresAtMs: Number(data.expiresAtMs),
-          sandbox: true,
-        });
-        this.statusMessage.set(`QA Sandbox ${plan.label} enabled for testing.`);
-        await this.refreshFromServer(recipientHash);
-        return;
+      const data = await res.json();
+      if (!res.ok || !data?.valid) {
+        this.errorMessage.set(data?.error || 'License key invalid or expired.');
+        return false;
       }
+      const tier = (data.tier === 'max' ? 'max' : 'pro') as SubscriptionTier;
+      this.license.set({
+        tier,
+        planName: String(data.planName || (tier === 'max' ? 'iLing Max' : 'iLing Pro')),
+        licenseKey: rawKey.trim().toUpperCase(),
+        expiresAtMs: Number(data.expiresAtMs),
+        sandbox: Boolean(data.sandbox),
+      });
+      return true;
     } catch {
-      // Fallback locally if offline
+      this.errorMessage.set('Unable to verify license key online.');
+      return false;
     } finally {
       this.busy.set(false);
     }
-    this.entitlement.set({
-      active: true,
-      planId,
-      planLabel: plan.label,
-      passToken: `ILPRO-SANDBOX-${Date.now().toString(36).toUpperCase()}`,
-      orderId: 'SANDBOX-LOCAL',
-      expiresAtMs: Date.now() + plan.durationDays * 86_400_000,
-      sandbox: true,
-    });
-    this.statusMessage.set(`Local Sandbox ${plan.label} enabled for QA testing.`);
   }
 
-  clearProForTesting(): void {
-    this.entitlement.set({
-      active: false,
-      planId: 'test_pass',
-      planLabel: 'Free Core',
-      passToken: '',
-      orderId: '',
+  async submitSupportTicket(subject: string, message: string, channel: string, contactHandle: string): Promise<boolean> {
+    this.busy.set(true);
+    this.errorMessage.set('');
+    this.supportResult.set('');
+    try {
+      const res = await fetch(`${this.apiBase()}/api/payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_support',
+          license_key: this.license().licenseKey,
+          subject,
+          message,
+          channel,
+          contact_handle: contactHandle,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        this.errorMessage.set(data?.error || 'Could not submit support request.');
+        return false;
+      }
+      this.supportResult.set(`Ticket ${data.ticketId} queued for Priority Active Support.`);
+      return true;
+    } catch {
+      this.errorMessage.set('Network error sending support ticket.');
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  buildTelegramShareUrl(pairingShareUrl: string, refCode: string): string {
+    const text = `Connect on iLing E2EE (${refCode})`;
+    return `https://t.me/share/url?url=${encodeURIComponent(pairingShareUrl)}&text=${encodeURIComponent(text)}`;
+  }
+
+  computeTelegramRefCode(fingerprint: string): string {
+    const clean = (fingerprint || 'CORE').replace(/[^A-Z0-9]/gi, '').slice(0, 6).toUpperCase();
+    return `ILNG-TG-${clean || 'SECURE'}`;
+  }
+
+  clearLicense(): void {
+    this.stopPolling();
+    this.license.set({
+      tier: 'free',
+      planName: 'Free Core',
+      licenseKey: '',
       expiresAtMs: 0,
       sandbox: false,
     });
-    this.currentOrder.set(null);
-    this.statusMessage.set('Reverted to free Core tier.');
+    this.stkSession.set({ sessionId: '', gateway: '', status: 'idle', message: '', sandbox: false });
   }
 
-  private validateLocalReference(method: string, rawProof: string): { ok: boolean; ref?: string; error?: string } {
-    const trimmed = rawProof.trim();
-    if (!trimmed) return { ok: false, error: 'Enter a transaction reference or confirmation SMS.' };
-    if (method === 'mpesa_kenya') {
-      const upper = trimmed.toUpperCase();
-      const m = upper.match(/\b([A-Z][A-Z0-9]{9})\b/);
-      if (!m) {
-        return { ok: false, error: 'Enter a valid 10-character M-Pesa code (e.g. TJ48X9P2KQ).' };
-      }
-      return { ok: true, ref: m[1] };
-    }
-    if (trimmed.length < 6) {
-      return { ok: false, error: 'Reference must be at least 6 characters.' };
-    }
-    return { ok: true, ref: trimmed.toUpperCase().slice(0, 32) };
-  }
-
-  private loadEntitlement(): ProEntitlement {
+  private loadLicense(): LicenseState {
     try {
-      const raw = localStorage.getItem(STORAGE_PRO);
+      const raw = localStorage.getItem(STORAGE_LICENSE);
       if (raw) {
-        const parsed = JSON.parse(raw) as ProEntitlement;
-        if (parsed && parsed.expiresAtMs > Date.now()) {
+        const parsed = JSON.parse(raw) as LicenseState;
+        if (parsed && parsed.tier !== 'free' && (parsed.tier === 'pro' || parsed.expiresAtMs > Date.now())) {
           return parsed;
         }
       }
     } catch {
-      // Ignore storage corruption
+      // Ignore storage error
     }
-    return {
-      active: false,
-      planId: 'test_pass',
-      planLabel: 'Free Core',
-      passToken: '',
-      orderId: '',
-      expiresAtMs: 0,
-      sandbox: false,
-    };
+    return { tier: 'free', planName: 'Free Core', licenseKey: '', expiresAtMs: 0, sandbox: false };
   }
 }

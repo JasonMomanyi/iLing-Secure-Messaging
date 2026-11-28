@@ -1,5 +1,24 @@
 <div class="flex h-full w-full bg-dark-bg text-gray-200 overflow-hidden relative isolate">
 
+  <!-- Decoy Vault Cover Screen (Pro / Max) -->
+  @if (store.decoyLockActive()) {
+    <div class="fixed inset-0 z-[250] bg-[#0B0F17] flex flex-col items-center justify-center p-6 text-center select-none">
+      <div class="w-full max-w-sm rounded-2xl bg-[#131A26] border border-gray-800 p-6 space-y-4 shadow-2xl">
+        <div class="text-[11px] font-mono uppercase tracking-widest text-gray-500">Focus Scratchpad</div>
+        <div class="text-3xl font-mono font-bold text-gray-200 tracking-wider">25:00</div>
+        <p class="text-xs text-gray-500">Deep work timer paused. Keep notes clean and distraction-free.</p>
+        <div class="p-3 rounded-xl bg-[#0B0F17] border border-gray-800 text-left text-xs text-gray-400 font-mono">
+          • Review Q4 architecture notes<br>
+          • Check distributed storage quota<br>
+          • Prepare offline deployment checklist
+        </div>
+        <button (click)="store.decoyLockActive.set(false)" class="watermelon-spring w-full py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold">
+          Resume Workspace
+        </button>
+      </div>
+    </div>
+  }
+
   <!-- Screen Focus Privacy Blur -->
   @if (store.windowBlurred()) {
     <div class="fixed inset-0 z-[200] bg-dark-sidebar/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center">

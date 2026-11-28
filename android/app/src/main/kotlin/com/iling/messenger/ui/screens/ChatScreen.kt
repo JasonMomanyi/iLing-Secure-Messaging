@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,14 +33,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -78,6 +85,7 @@ import com.iling.messenger.data.db.MessageEntity
 import com.iling.messenger.security.ScreenSecurityBridge
 import com.iling.messenger.ui.ActiveConversation
 import com.iling.messenger.ui.IlingViewModel
+import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.theme.IlingColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,6 +102,9 @@ private val BURN_OPTIONS = listOf(
     2_592_000_000L to "30 days (Pro)"
 )
 
+private val QUICK_REACTIONS = listOf("❤️", "👍", "🔥", "🔒", "👀")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     conversation: ActiveConversation?,
@@ -113,6 +124,14 @@ fun ChatScreen(
     onWipeAll: () -> Unit,
     onVerifyContact: (ContactEntity) -> Unit,
     onOpenPro: () -> Unit,
+    replyTarget: MessageEntity? = null,
+    silentSend: Boolean = false,
+    telegramRefCode: String = "ILNG-TG-SECURE",
+    onSetReplyTarget: (MessageEntity?) -> Unit = {},
+    onToggleSilentSend: () -> Unit = {},
+    onSendReaction: (String, String) -> Unit = { _, _ -> },
+    onToggleSecretVault: (String) -> Unit = {},
+    onActivateDecoyLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -143,10 +162,12 @@ fun ChatScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Select a contact or group to begin an authenticated E2EE session.",
+                    "Select a contact, group, or Vault folder to begin encrypted 2-way messaging.",
                     color = IlingColors.TextMuted,
                     fontSize = 13.sp
                 )
+                Spacer(Modifier.height(18.dp))
+                CommunityIconStrip(refCode = telegramRefCode)
             }
         }
         return
@@ -233,14 +254,22 @@ fun ChatScreen(
                 }
 
                 if (proState.isProActive) {
+                    IconButton(onClick = onActivateDecoyLock, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = "Quick Decoy Lock",
+                            tint = Color(0xFFFACC15),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
-                        text = "PRO",
-                        color = Color(0xFF111827),
+                        text = if (proState.isMaxActive) "MAX" else "PRO",
+                        color = Color(0xFF0F172A),
                         fontWeight = FontWeight.Black,
                         fontSize = 9.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFFACC15))
+                            .background(if (proState.isMaxActive) Color(0xFF38BDF8) else Color(0xFFFACC15))
                             .clickable { onOpenPro() }
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
@@ -248,6 +277,17 @@ fun ChatScreen(
                 }
 
                 if (conversation is ActiveConversation.Direct) {
+                    IconButton(
+                        onClick = { onToggleSecretVault(conversation.contact.recipientHash) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderSpecial,
+                            contentDescription = "Secret Vault Folder",
+                            tint = if (conversation.contact.isSecretVault) Color(0xFF38BDF8) else IlingColors.TextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                     IconButton(
                         onClick = { onVerifyContact(conversation.contact) },
                         modifier = Modifier.testTag("btn_verify_contact")
@@ -339,56 +379,92 @@ fun ChatScreen(
                         }
                     } else {
                         val isMe = msg.senderId == "me"
-                        Row(
+                        val bubbleShape = if (isMe) {
+                            RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
+                        } else {
+                            RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
+                        }
+                        val reactions = msg.reactionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .alpha(fadeAlpha)
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.Top
+                                .padding(vertical = 5.dp),
+                            horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
                         ) {
-                            Box(
+                            Column(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isMe) Color(profile.avatarColorHex) else IlingColors.DarkSurface),
-                                contentAlignment = Alignment.Center
+                                    .widthIn(max = 310.dp)
+                                    .clip(bubbleShape)
+                                    .background(
+                                        if (isMe) {
+                                            Brush.linearGradient(listOf(Color(0xFF1D3B58), Color(0xFF162C46)))
+                                        } else {
+                                            Brush.linearGradient(listOf(IlingColors.DarkSurface, IlingColors.DarkInput.copy(alpha = 0.8f)))
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isMe) Color(0xFF2AABEE).copy(alpha = 0.4f) else IlingColors.DarkDivider,
+                                        bubbleShape
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text(
-                                    text = if (isMe) "ME" else initials,
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                if (!isMe && conversation is ActiveConversation.Group) {
+                                    Text(
+                                        text = msg.senderAlias,
+                                        color = Color(0xFF38BDF8),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                }
 
-                            Spacer(Modifier.width(10.dp))
+                                if (msg.replyToSnippet.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .padding(bottom = 5.dp)
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.25f))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = msg.replyToAlias.ifEmpty { "Reply" },
+                                            color = Color(0xFF38BDF8),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                        Text(
+                                            text = msg.replyToSnippet,
+                                            color = IlingColors.TextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
 
-                            Column(modifier = Modifier.weight(1f)) {
+                                SpoilerMessageText(text = msg.text)
+
+                                Spacer(Modifier.height(4.dp))
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.End,
+                                    modifier = Modifier.align(Alignment.End)
                                 ) {
+                                    if (msg.isSilent) {
+                                        Text("🔇 ", fontSize = 9.sp)
+                                    }
                                     Text(
-                                        text = if (isMe) profile.name else msg.senderAlias,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = formatMsgTime(msg.timestampMs),
-                                        color = IlingColors.TextMuted,
-                                        fontSize = 10.sp
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    Text(
-                                        text = "${formatRemaining(remaining)} left",
-                                        color = IlingColors.TextMuted,
+                                        text = "${formatRemaining(remaining)} • ${formatMsgTime(msg.timestampMs)}",
+                                        color = if (isMe) Color(0xFF93C5FD) else IlingColors.TextMuted,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp
+                                        fontSize = 9.5.sp
                                     )
-                                    Spacer(Modifier.width(6.dp))
                                     if (isMe) {
+                                        Spacer(Modifier.width(4.dp))
                                         val statusBadge = when (msg.status) {
                                             "DELIVERED", "READ" -> "✓✓"
                                             "SENT" -> "✓"
@@ -397,7 +473,7 @@ fun ChatScreen(
                                         Text(
                                             text = statusBadge,
                                             color = if (msg.status == "DELIVERED" || msg.status == "READ") {
-                                                IlingColors.StateSuccess
+                                                Color(0xFF38BDF8)
                                             } else {
                                                 IlingColors.TextMuted
                                             },
@@ -405,44 +481,64 @@ fun ChatScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { onBurnMessage(msg.id) },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.DeleteForever,
-                                            contentDescription = "Burn message",
-                                            tint = IlingColors.StateDanger.copy(alpha = 0.75f),
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                }
+                            }
+
+                            if (reactions.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    reactions.forEach { emoji ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(IlingColors.DarkSurface)
+                                                .border(1.dp, Color(0xFF2AABEE).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                                .clickable { onSendReaction(msg.id, emoji) }
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(emoji, fontSize = 11.sp)
+                                        }
                                     }
                                 }
+                            }
 
-                                Spacer(Modifier.height(3.dp))
-
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 320.dp)
-                                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp))
-                                        .background(
-                                            if (isMe) {
-                                                Brush.linearGradient(listOf(accent.copy(alpha = 0.25f), accent.copy(alpha = 0.08f)))
-                                            } else {
-                                                Brush.linearGradient(listOf(IlingColors.DarkInput.copy(alpha = 0.85f), IlingColors.DarkInput.copy(alpha = 0.65f)))
-                                            }
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isMe) accent.copy(alpha = 0.35f) else Color.Transparent,
-                                            RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                                ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                QUICK_REACTIONS.forEach { em ->
                                     Text(
-                                        text = msg.text,
-                                        color = IlingColors.TextPrimary,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp
+                                        text = em,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onSendReaction(msg.id, em) }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSetReplyTarget(msg) },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                                        contentDescription = "Reply",
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onBurnMessage(msg.id) },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteForever,
+                                        contentDescription = "Burn message",
+                                        tint = IlingColors.StateDanger.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -451,20 +547,52 @@ fun ChatScreen(
                 }
             }
 
-            // Bottom composer bar with real IME_FLAG_NO_PERSONALIZED_LEARNING
+            // Bottom composer + Reply bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(IlingColors.DarkBg)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
+                if (replyTarget != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(IlingColors.DarkSurface)
+                            .border(1.dp, Color(0xFF2AABEE).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Replying to ${if (replyTarget.senderId == "me") "Yourself" else replyTarget.senderAlias}",
+                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                replyTarget.text,
+                                color = IlingColors.TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onSetReplyTarget(null) }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel reply", tint = IlingColors.TextMuted, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(IlingColors.DarkInput)
                         .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box {
@@ -475,7 +603,7 @@ fun ChatScreen(
                             modifier = Modifier.testTag("btn_burn_picker")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.Schedule, contentDescription = "Burn timer", tint = accent, modifier = Modifier.size(15.dp))
@@ -507,7 +635,33 @@ fun ChatScreen(
                         }
                     }
 
-                    Spacer(Modifier.width(8.dp))
+                    IconButton(
+                        onClick = onToggleSilentSend,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (silentSend && proState.isMaxActive) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                            contentDescription = "Silent Send",
+                            tint = if (silentSend && proState.isMaxActive) Color(0xFF38BDF8) else IlingColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "||",
+                        color = IlingColors.TextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                messageText = if (messageText.isBlank()) "||secret||" else if (!messageText.contains("||")) "||${messageText.trim()}||" else messageText
+                            }
+                            .padding(horizontal = 5.dp, vertical = 4.dp)
+                    )
+
+                    Spacer(Modifier.width(4.dp))
 
                     IncognitoComposeInput(
                         value = messageText,
@@ -659,4 +813,54 @@ private fun formatRemaining(leftMs: Long): String {
     if (leftMs > 3_600_000L) return "${(leftMs + 3_599_999L) / 3_600_000L}h"
     if (leftMs > 60_000L) return "${(leftMs + 59_999L) / 60_000L}m"
     return "${(leftMs + 999L) / 1000L}s"
+}
+
+private val SPOILER_REGEX = Regex("\\|\\|(.+?)\\|\\|", RegexOption.DOT_MATCHES_ALL)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpoilerMessageText(text: String) {
+    val matches = remember(text) { SPOILER_REGEX.findAll(text).toList() }
+    if (matches.isEmpty()) {
+        Text(
+            text = text,
+            color = IlingColors.TextPrimary,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+        return
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        var cursor = 0
+        matches.forEachIndexed { idx, match ->
+            if (match.range.first > cursor) {
+                Text(
+                    text = text.substring(cursor, match.range.first),
+                    color = IlingColors.TextPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+            var revealed by remember(text, idx) { mutableStateOf(false) }
+            Text(
+                text = if (revealed) match.groupValues[1] else "░░░░░░░░",
+                color = if (revealed) IlingColors.TextPrimary else Color.Transparent,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (revealed) Color.White.copy(alpha = 0.08f) else Color(0xFF334155))
+                    .clickable { revealed = !revealed }
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
+            cursor = match.range.last + 1
+        }
+        if (cursor < text.length) {
+            Text(
+                text = text.substring(cursor),
+                color = IlingColors.TextPrimary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp
+            )
+        }
+    }
 }

@@ -7,11 +7,12 @@ import com.iling.messenger.IlingApplication
 import com.iling.messenger.data.AccentPreset
 import com.iling.messenger.data.DecorationPreset
 import com.iling.messenger.data.FontStyle
+import com.iling.messenger.data.PremiumBillingManager
 import com.iling.messenger.data.PrivacyNetworkState
-import com.iling.messenger.data.PaymentMethodOption
-import com.iling.messenger.data.PaymentOrderInfo
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ProPlan
+import com.iling.messenger.data.StkGatewayStatus
+import com.iling.messenger.data.StkSessionInfo
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.UserProfileState
@@ -21,6 +22,7 @@ import com.iling.messenger.data.db.GroupEntity
 import com.iling.messenger.data.db.MessageEntity
 import com.iling.transport.TransportMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,17 +59,19 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     private val _showProDialog = MutableStateFlow(false)
     val showProDialog: StateFlow<Boolean> = _showProDialog.asStateFlow()
 
-    private val _darajaLive = MutableStateFlow(false)
-    val darajaLive: StateFlow<Boolean> = _darajaLive.asStateFlow()
+    private val _gatewayStatus = MutableStateFlow(StkGatewayStatus())
+    val gatewayStatus: StateFlow<StkGatewayStatus> = _gatewayStatus.asStateFlow()
 
-    private val _currentPaymentOrder = MutableStateFlow<PaymentOrderInfo?>(null)
-    val currentPaymentOrder: StateFlow<PaymentOrderInfo?> = _currentPaymentOrder.asStateFlow()
+    private val _stkSession = MutableStateFlow(StkSessionInfo())
+    val stkSession: StateFlow<StkSessionInfo> = _stkSession.asStateFlow()
 
     private val _paymentBusy = MutableStateFlow(false)
     val paymentBusy: StateFlow<Boolean> = _paymentBusy.asStateFlow()
 
-    private val _paymentStatusMessage = MutableStateFlow<String?>(null)
-    val paymentStatusMessage: StateFlow<String?> = _paymentStatusMessage.asStateFlow()
+    private val _supportFeedback = MutableStateFlow<String?>(null)
+    val supportFeedback: StateFlow<String?> = _supportFeedback.asStateFlow()
+
+    private var stkPollJob: Job? = null
 
     val contacts: StateFlow<List<ContactEntity>> = repo.observeContacts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -79,6 +83,24 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedGroupId = MutableStateFlow<String?>(null)
     private val _activePane = MutableStateFlow(ActivePane.LIST)
     val activePane: StateFlow<ActivePane> = _activePane.asStateFlow()
+
+    private val _activeFolder = MutableStateFlow("all")
+    val activeFolder: StateFlow<String> = _activeFolder.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _vaultUnlocked = MutableStateFlow(prefs.privacy.value.vaultPinHash.isBlank())
+    val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
+
+    private val _decoyLockActive = MutableStateFlow(false)
+    val decoyLockActive: StateFlow<Boolean> = _decoyLockActive.asStateFlow()
+
+    private val _replyTarget = MutableStateFlow<MessageEntity?>(null)
+    val replyTarget: StateFlow<MessageEntity?> = _replyTarget.asStateFlow()
+
+    private val _silentSend = MutableStateFlow(false)
+    val silentSend: StateFlow<Boolean> = _silentSend.asStateFlow()
 
     private val _showGuide = MutableStateFlow(!prefs.privacy.value.guideDismissed)
     val showGuide: StateFlow<Boolean> = _showGuide.asStateFlow()
@@ -134,17 +156,98 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     fun myFingerprint(): String = repo.myFingerprint()
     fun myRecipientHash(): String = repo.myRecipientHash()
     fun myPairingUri(): String = repo.myPairingUri()
+    fun telegramRefCode(): String = PremiumBillingManager.computeTelegramRefCode(repo.myFingerprint())
     fun safetyNumberFor(contact: ContactEntity): String = repo.computeSafetyNumber(contact)
+
+    fun selectFolder(folder: String) {
+        _activeFolder.value = folder
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun unlockVaultWithPin(pin: String): Boolean {
+        val expected = prefs.privacy.value.vaultPinHash
+        val ok = expected.isBlank() || pin.trim() == expected
+        if (ok) {
+            _vaultUnlocked.value = true
+            showToast("Secret Vault unlocked")
+        } else {
+            showToast("Incorrect Vault PIN")
+        }
+        return ok
+    }
+
+    fun setVaultPin(pin: String) {
+        val clean = pin.trim()
+        prefs.updatePrivacy { it.copy(vaultPinHash = clean) }
+        _vaultUnlocked.value = clean.isBlank()
+        showToast(if (clean.isBlank()) "Vault PIN cleared" else "Secret Vault PIN updated")
+    }
+
+    fun setDecoyLock(active: Boolean) {
+        _decoyLockActive.value = active
+    }
+
+    fun setReplyTarget(msg: MessageEntity?) {
+        _replyTarget.value = msg
+    }
+
+    fun toggleSilentSend() {
+        if (!prefs.pro.value.isMaxActive) {
+            setShowProDialog(true)
+            return
+        }
+        _silentSend.value = !_silentSend.value
+    }
+
+    fun toggleContactSecretVault(contactHash: String) {
+        if (!prefs.pro.value.isMaxActive) {
+            setShowProDialog(true)
+            return
+        }
+        val current = contacts.value.firstOrNull { it.recipientHash == contactHash }?.isSecretVault ?: false
+        viewModelScope.launch {
+            repo.setSecretVault(contactHash, !current)
+            showToast(if (!current) "Moved to Secret Vault" else "Removed from Vault")
+        }
+    }
+
+    fun rotateSessionIdentity() {
+        if (!prefs.pro.value.isMaxActive) {
+            setShowProDialog(true)
+            return
+        }
+        viewModelScope.launch {
+            repo.rotateSessionIdentity()
+            showToast("Rotated session keys (X25519 + Ed25519)")
+        }
+    }
+
+    fun sendReaction(messageId: String, emoji: String) {
+        val conv = activeConversation.value ?: return
+        val convId = when (conv) {
+            is ActiveConversation.Direct -> conv.contact.recipientHash
+            is ActiveConversation.Group -> conv.group.id
+        }
+        val isGroup = conv is ActiveConversation.Group
+        viewModelScope.launch {
+            repo.sendReaction(convId, isGroup, messageId, emoji)
+        }
+    }
 
     fun selectContact(hash: String) {
         _selectedGroupId.value = null
         _selectedContactHash.value = hash
+        _replyTarget.value = null
         _activePane.value = ActivePane.CHAT
     }
 
     fun selectGroup(groupId: String) {
         _selectedContactHash.value = null
         _selectedGroupId.value = groupId
+        _replyTarget.value = null
         _activePane.value = ActivePane.CHAT
     }
 
@@ -233,13 +336,32 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         val conv = activeConversation.value ?: return
+        val reply = _replyTarget.value
+        val silent = _silentSend.value && prefs.pro.value.isMaxActive
+        _replyTarget.value = null
         viewModelScope.launch {
             when (conv) {
                 is ActiveConversation.Direct -> {
-                    repo.sendDirectMessage(conv.contact.recipientHash, clean, burnDurationMs)
+                    repo.sendDirectMessage(
+                        contactHash = conv.contact.recipientHash,
+                        text = clean,
+                        burnDurationMs = burnDurationMs,
+                        replyToId = reply?.id ?: "",
+                        replyToAlias = reply?.senderAlias ?: "",
+                        replyToSnippet = reply?.text?.take(90) ?: "",
+                        silent = silent
+                    )
                 }
                 is ActiveConversation.Group -> {
-                    val ok = repo.sendGroupMessage(conv.group.id, clean, burnDurationMs)
+                    val ok = repo.sendGroupMessage(
+                        groupId = conv.group.id,
+                        text = clean,
+                        burnDurationMs = burnDurationMs,
+                        replyToId = reply?.id ?: "",
+                        replyToAlias = reply?.senderAlias ?: "",
+                        replyToSnippet = reply?.text?.take(90) ?: "",
+                        silent = silent
+                    )
                     if (!ok) {
                         _protocolMismatchMessage.value =
                             "Protocol Mismatch: Group burn limit is ${formatDuration(conv.group.adminBurnLimitMs)}."
@@ -280,6 +402,11 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     fun updateRelayUrl(url: String) {
         repo.updateRelayUrl(url)
         showToast("Relay endpoint updated")
+    }
+
+    fun updateBackupRelayUrl(url: String) {
+        repo.updateBackupRelayUrl(url)
+        showToast("Backup relay updated")
     }
 
     fun toggleLocalRelay(enable: Boolean) {
@@ -332,57 +459,94 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
         _showProDialog.value = show
         if (show) {
             viewModelScope.launch {
-                _darajaLive.value = repo.billing.refreshFromServer(repo.myRecipientHash())
+                _gatewayStatus.value = repo.billing.fetchGatewayStatus()
+            }
+        } else {
+            stkPollJob?.cancel()
+            stkPollJob = null
+        }
+    }
+
+    fun initiateStkPush(plan: ProPlan, phone: String, sandboxFallback: Boolean) {
+        stkPollJob?.cancel()
+        viewModelScope.launch {
+            _paymentBusy.value = true
+            val initial = repo.billing.initiateStkPush(plan, phone, sandboxFallback)
+            _stkSession.value = initial
+            if (initial.status != "pending" || initial.sessionId.isBlank()) {
+                _paymentBusy.value = false
+                return@launch
+            }
+            stkPollJob = launch {
+                repeat(35) {
+                    delay(1_800L)
+                    val polled = repo.billing.pollStkSession(initial.sessionId)
+                    _stkSession.value = polled
+                    if (polled.status == "confirmed") {
+                        _paymentBusy.value = false
+                        showToast("${plan.label} unlocked!")
+                        return@launch
+                    }
+                    if (polled.status == "failed") {
+                        _paymentBusy.value = false
+                        return@launch
+                    }
+                }
+                _paymentBusy.value = false
+                _stkSession.value = initial.copy(
+                    status = "failed",
+                    message = "STK confirmation timed out. Enter M-Pesa PIN promptly or try again."
+                )
             }
         }
     }
 
-    fun createPaymentOrder(plan: ProPlan, method: PaymentMethodOption, amountKes: Int, phone: String) {
+    fun verifyLicenseKey(rawKey: String) {
         viewModelScope.launch {
             _paymentBusy.value = true
-            _paymentStatusMessage.value = null
-            repo.billing.createOrder(repo.myRecipientHash(), plan, method, amountKes, phone)
-                .onSuccess { order ->
-                    _currentPaymentOrder.value = order
-                    _paymentStatusMessage.value = order.instruction
-                }
-                .onFailure { err ->
-                    _paymentStatusMessage.value = err.message ?: "Payment order failed"
-                }
-            _paymentBusy.value = false
-        }
-    }
-
-    fun confirmPaymentReference(order: PaymentOrderInfo, rawProof: String) {
-        viewModelScope.launch {
-            _paymentBusy.value = true
-            repo.billing.confirmReference(repo.myRecipientHash(), order, rawProof)
+            repo.billing.verifyLicenseKey(rawKey)
                 .onSuccess { ent ->
-                    _currentPaymentOrder.value = order.copy(status = "confirmed")
-                    _paymentStatusMessage.value = "Verified! ${ent.planLabel} unlocked (${ent.passToken})."
+                    _stkSession.value = StkSessionInfo(
+                        status = "confirmed",
+                        message = "Anonymous license restored (${ent.planLabel}).",
+                        tier = ent.tier,
+                        licenseKey = ent.licenseKey,
+                        sandbox = ent.sandbox
+                    )
                     showToast("${ent.planLabel} unlocked!")
                 }
                 .onFailure { err ->
-                    _paymentStatusMessage.value = err.message ?: "Verification failed"
+                    _stkSession.value = StkSessionInfo(
+                        status = "failed",
+                        message = err.message ?: "License verification failed"
+                    )
                 }
             _paymentBusy.value = false
         }
     }
 
-    fun activateSandboxPass(plan: ProPlan) {
+    fun submitSupportTicket(subject: String, message: String, channel: String, contactHandle: String) {
         viewModelScope.launch {
             _paymentBusy.value = true
-            val ent = repo.billing.activateSandboxPass(repo.myRecipientHash(), plan)
+            _supportFeedback.value = null
+            repo.billing.submitSupportTicket(subject, message, channel, contactHandle)
+                .onSuccess { msg ->
+                    _supportFeedback.value = msg
+                    showToast("Support ticket logged")
+                }
+                .onFailure { err ->
+                    _supportFeedback.value = err.message ?: "Failed to send support ticket"
+                }
             _paymentBusy.value = false
-            _paymentStatusMessage.value = "QA Sandbox ${ent.planLabel} enabled (${ent.passToken})."
-            showToast("QA Sandbox Pro activated")
         }
     }
 
     fun resetProPass() {
+        stkPollJob?.cancel()
         repo.billing.clearPro()
-        _currentPaymentOrder.value = null
-        _paymentStatusMessage.value = "Reverted to Free Core tier."
+        _stkSession.value = StkSessionInfo()
+        _supportFeedback.value = null
+        showToast("Reverted to Free Core tier")
     }
 
     fun notifyMessage(msg: String) {

@@ -76,9 +76,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iling.messenger.data.DeveloperInfo
+import com.iling.messenger.data.PremiumBillingManager
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.db.ContactEntity
 import com.iling.messenger.security.PermissionMatrix
+import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.components.OfflineQrCode
 import com.iling.messenger.ui.components.QrCameraScanner
 import com.iling.messenger.ui.theme.IlingColors
@@ -281,6 +283,7 @@ fun AddContactDialog(
                             )
                             val webInviteUrl = "https://iling-secure-v1.pages.dev/?pair=" +
                                 java.net.URLEncoder.encode(myPairingUri, "UTF-8")
+                            val refCode = PremiumBillingManager.computeTelegramRefCode(myFingerprint)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { copyToClipboard(context, "iLing Pair Link", myPairingUri) }) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -301,6 +304,21 @@ fun AddContactDialog(
                                 }) {
                                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(PremiumBillingManager.buildTelegramShareUrl(webInviteUrl, refCode))
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Share on Telegram ($refCode)", color = Color(0xFF2AABEE), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -755,10 +773,9 @@ fun OnboardingGuideDialog(onClose: () -> Unit) {
                         body = "Every chat and group obeys strict self-destruct timers purged from encrypted SQLCipher storage. FLAG_SECURE, ScreenCaptureCallback alerts, and Incognito Keyboard flags protect data on-screen."
                     )
                     GuideCard(
-                        title = "5. iLing Pro & Direct M-Pesa / Card Support",
-                        body = "Upgrade from 10 KES ($0.08) via Safaricom M-Pesa (test merchant 0794463828), Airtel Money, Visa/Mastercard, PayPal, or Crypto to unlock 1.2s priority sync and 5s/10s Stealth Burn."
+                        title = "5. iLing Pro & Max Privacy Suite",
+                        body = "Pro (KES 200 one-time) unlocks 1.2s priority sync, 256B traffic padding, Decoy Lock, and 5s/10s Stealth Burn. Max (KES 800/year) adds Active Developer Support, Secret Vault PIN, Silent Send, and key rotation via M-Pesa STK Push and zero-PII license keys."
                     )
-                    val ctx = LocalContext.current
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -766,36 +783,11 @@ fun OnboardingGuideDialog(onClose: () -> Unit) {
                             .background(IlingColors.DarkBg)
                             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                             .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Developer: ${DeveloperInfo.NAME}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(
-                            "Website: ${DeveloperInfo.WEBSITE_DISPLAY}",
-                            color = accent,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable {
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.WEBSITE_URL))) }
-                            }
-                        )
-                        Text(
-                            "Discord Profile (ID ${DeveloperInfo.DISCORD_USER_ID}) ↗",
-                            color = accent,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable {
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.DISCORD_PROFILE_URL))) }
-                            }
-                        )
-                        Text(
-                            "Discord Server: ${DeveloperInfo.DISCORD_SERVER_URL} ↗",
-                            color = accent,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable {
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.DISCORD_SERVER_URL))) }
-                            }
-                        )
+                        Text(DeveloperInfo.NAME, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        CommunityIconStrip()
                     }
                 }
 

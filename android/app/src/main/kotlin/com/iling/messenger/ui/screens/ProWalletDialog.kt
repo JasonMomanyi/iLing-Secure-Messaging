@@ -3,14 +3,17 @@ package com.iling.messenger.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.Button
@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,48 +58,54 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import com.iling.messenger.R
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.iling.messenger.data.MerchantPaymentInfo
-import com.iling.messenger.data.PaymentMethodOption
-import com.iling.messenger.data.PaymentOrderInfo
+import com.iling.messenger.R
+import com.iling.messenger.data.DeveloperInfo
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ProPlan
+import com.iling.messenger.data.StkGatewayStatus
+import com.iling.messenger.data.StkSessionInfo
+import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.theme.IlingColors
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
+
+private enum class MembershipTab(val label: String) {
+    CHECKOUT("M-Pesa STK"),
+    RESTORE("Restore Key"),
+    SUPPORT("Max Support")
+}
 
 @Composable
 fun ProWalletDialog(
     proState: ProEntitlementState,
-    darajaLive: Boolean,
-    currentOrder: PaymentOrderInfo?,
+    gatewayStatus: StkGatewayStatus,
+    stkSession: StkSessionInfo,
     busy: Boolean,
-    statusMessage: String?,
-    onCreateOrder: (ProPlan, PaymentMethodOption, Int, String) -> Unit,
-    onConfirmReference: (PaymentOrderInfo, String) -> Unit,
-    onActivateSandbox: (ProPlan) -> Unit,
+    supportFeedback: String?,
+    pairingUri: String,
+    telegramRefCode: String,
+    onInitiateStk: (ProPlan, String, Boolean) -> Unit,
+    onVerifyLicenseKey: (String) -> Unit,
+    onSubmitSupport: (String, String, String, String) -> Unit,
     onResetPro: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedPlan by remember { mutableStateOf(ProPlan.TEST_PASS) }
-    var selectedMethod by remember { mutableStateOf(PaymentMethodOption.MPESA_KENYA) }
-    var amountText by remember { mutableStateOf(ProPlan.TEST_PASS.kesAmount.toString()) }
-    var phoneInput by remember { mutableStateOf(MerchantPaymentInfo.LOCAL_NUMBER) }
-    var txRefInput by remember { mutableStateOf("") }
-
-    val kesValue = (amountText.toIntOrNull() ?: selectedPlan.kesAmount).coerceAtLeast(10)
-    val usdText = String.format(Locale.US, "%.2f", kesValue.toDouble() / MerchantPaymentInfo.FX_KES_PER_USD)
+    var activeTab by remember { mutableStateOf(MembershipTab.CHECKOUT) }
+    var selectedPlan by remember { mutableStateOf(ProPlan.PRO) }
+    var phoneInput by remember { mutableStateOf("") }
+    var licenseInput by remember { mutableStateOf(proState.licenseKey) }
+    var supportSubject by remember { mutableStateOf("") }
+    var supportBody by remember { mutableStateOf("") }
+    var supportChannel by remember { mutableStateOf("telegram") }
+    var supportHandle by remember { mutableStateOf("") }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -113,13 +120,13 @@ fun ProWalletDialog(
                 .border(1.dp, Color(0xFF0FA3E2).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Blue wallet banner matching mobile/web checkout design
+                // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0xFF0FA3E2), Color(0xFF1396D4), Color(0xFF2563EB))
+                                listOf(Color(0xFF0B1F3A), Color(0xFF0E4D64), Color(0xFF15803D))
                             )
                         )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -128,8 +135,10 @@ fun ProWalletDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Image(
-                            painter = painterResource(R.drawable.iling_brand_pro),
-                            contentDescription = "iLing Pro",
+                            painter = painterResource(
+                                if (proState.isMaxActive) R.drawable.iling_brand_pro else R.drawable.iling_brand_dark
+                            ),
+                            contentDescription = "iLing Membership",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .size(38.dp)
@@ -139,8 +148,16 @@ fun ProWalletDialog(
                         )
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("iLing Pro — Add Funds", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("M-Pesa • Airtel • Visa/Mastercard • PayPal • Crypto", color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp)
+                            Text("iLing Pro & Max", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                if (gatewayStatus.configured) {
+                                    "Live M-Pesa Express (${gatewayStatus.gateway.uppercase(Locale.US)})"
+                                } else {
+                                    "M-Pesa STK Ready • Zero-PII License Vault"
+                                },
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 10.sp
+                            )
                         }
                     }
                     IconButton(onClick = onDismiss) {
@@ -148,296 +165,396 @@ fun ProWalletDialog(
                     }
                 }
 
+                // Tabs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(IlingColors.DarkBg)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MembershipTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        val scale by animateFloatAsState(
+                            targetValue = if (selected) 1.02f else 0.98f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "tabScale"
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .scale(scale)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(0xFF0FA3E2).copy(alpha = 0.22f) else IlingColors.DarkSurface)
+                                .border(
+                                    1.dp,
+                                    if (selected) Color(0xFF38BDF8) else IlingColors.DarkDivider,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { activeTab = tab }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                tab.label,
+                                color = if (selected) Color(0xFF38BDF8) else IlingColors.TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .background(IlingColors.DarkBg)
                         .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (proState.isProActive) {
+                    // Active License Banner
+                    AnimatedVisibility(
+                        visible = proState.isProActive,
+                        enter = fadeIn() + scaleIn()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(IlingColors.StateSuccess.copy(alpha = 0.14f))
-                                .border(1.dp, IlingColors.StateSuccess.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(12.dp)
+                                .background(Color(0xFF1E3A2F))
+                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    "✓ ${proState.planLabel} Active" + if (proState.sandbox) " (Sandbox)" else "",
-                                    color = Color(0xFF34D399),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    "Reset",
-                                    color = IlingColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.clickable { onResetPro() }
-                                )
-                            }
-                            Text(
-                                "Pass: ${proState.passToken} • Exp: ${formatDate(proState.expiresAtMs)}",
-                                color = IlingColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp
-                            )
-                        }
-                    }
-
-                    // Service Tiers
-                    Text("CHOOSE SERVICE PLAN", color = IlingColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        ProPlan.entries.forEach { plan ->
-                            val selected = selectedPlan == plan
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) Color(0xFF0FA3E2).copy(alpha = 0.16f) else IlingColors.DarkSurface)
-                                    .border(
-                                        1.5.dp,
-                                        if (selected) Color(0xFF0FA3E2) else IlingColors.DarkDivider,
-                                        RoundedCornerShape(12.dp)
+                                Column {
+                                    Text(
+                                        if (proState.isMaxActive) "MAX 👑 ${proState.planLabel}" else "PRO ✓ ${proState.planLabel}",
+                                        color = Color(0xFF34D399),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
                                     )
-                                    .clickable {
-                                        selectedPlan = plan
-                                        amountText = plan.kesAmount.toString()
+                                    if (proState.licenseKey.isNotBlank()) {
+                                        Text(
+                                            proState.licenseKey,
+                                            color = Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp
+                                        )
                                     }
-                                    .padding(10.dp)
-                            ) {
-                                Text(plan.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
-                                Spacer(Modifier.height(4.dp))
-                                Text("${plan.kesAmount} KES", color = Color(0xFF38BDF8), fontWeight = FontWeight.Black, fontSize = 14.sp)
-                                Text("~$${String.format(Locale.US, "%.2f", plan.usdAmount)}", color = IlingColors.TextMuted, fontSize = 10.sp)
+                                }
+                                Row {
+                                    if (proState.licenseKey.isNotBlank()) {
+                                        IconButton(onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("iLing License Key", proState.licenseKey))
+                                            onShowMessage("License key copied — keep it safe for device restore")
+                                        }) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Key", tint = Color.White)
+                                        }
+                                    }
+                                    OutlinedButton(onClick = onResetPro) {
+                                        Text("Clear", color = Color.White, fontSize = 11.sp)
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Payment Brand Logo Badges + Method Selection
-                    Text("CHOOSE PAYMENT METHOD", color = IlingColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        PaymentMethodOption.entries.forEach { method ->
-                            PaymentBrandChip(
-                                method = method,
-                                selected = selectedMethod == method,
-                                onClick = { selectedMethod = method }
+                    when (activeTab) {
+                        MembershipTab.CHECKOUT -> {
+                            Text(
+                                "Choose Membership Tier",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
                             )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ProPlan.entries.forEach { plan ->
+                                    val selected = selectedPlan == plan
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (selected) 1.02f else 0.99f,
+                                        animationSpec = spring(dampingRatio = 0.6f, stiffness = 400f),
+                                        label = "planScale"
+                                    )
+                                    val highlight = if (plan == ProPlan.MAX) Color(0xFF38BDF8) else Color(0xFFFACC15)
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .scale(scale)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (selected) highlight.copy(alpha = 0.14f) else IlingColors.DarkBg)
+                                            .border(
+                                                1.5.dp,
+                                                if (selected) highlight else IlingColors.DarkDivider,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedPlan = plan }
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            plan.label,
+                                            color = if (selected) highlight else Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            "KES ${plan.kesAmount}",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 17.sp
+                                        )
+                                        Text(
+                                            plan.tagline,
+                                            color = IlingColors.TextSecondary,
+                                            fontSize = 10.sp
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        plan.features.forEach { feat ->
+                                            Text("• $feat", color = IlingColors.TextSecondary, fontSize = 10.sp, lineHeight = 13.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // M-Pesa STK Form
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        MpesaBrandBadge()
+                                        Text(
+                                            "KES ${selectedPlan.kesAmount}",
+                                            color = Color(0xFF15803D),
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+
+                                    Text(
+                                        "Enter your Safaricom M-Pesa phone number to receive the instant STK Push PIN prompt.",
+                                        color = Color(0xFF334155),
+                                        fontSize = 11.sp
+                                    )
+
+                                    OutlinedTextField(
+                                        value = phoneInput,
+                                        onValueChange = { phoneInput = it },
+                                        singleLine = true,
+                                        placeholder = { Text("07XX XXX XXX", color = Color(0xFF94A3B8)) },
+                                        label = { Text("Your M-Pesa Number") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Button(
+                                        enabled = !busy,
+                                        onClick = { onInitiateStk(selectedPlan, phoneInput, false) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF15803D),
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                    ) {
+                                        Text(
+                                            if (busy) "Waiting for M-Pesa PIN..." else "Send M-Pesa STK Push (KES ${selectedPlan.kesAmount})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+
+                                    if (stkSession.needsSandboxFallback) {
+                                        OutlinedButton(
+                                            enabled = !busy,
+                                            onClick = { onInitiateStk(selectedPlan, phoneInput, true) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                "Run Sandbox STK Preview (D1 License Issue)",
+                                                color = Color(0xFF0F172A),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (stkSession.status != "idle" && stkSession.message.isNotBlank()) {
+                                val bg = when (stkSession.status) {
+                                    "confirmed" -> Color(0xFF14532D)
+                                    "failed" -> Color(0xFF7F1D1D)
+                                    else -> Color(0xFF0C4A6E)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(bg)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        stkSession.message,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                    if (stkSession.licenseKey.isNotBlank()) {
+                                        Text(
+                                            "Issued License Key: ${stkSession.licenseKey}",
+                                            color = Color(0xFF86EFAC),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        MembershipTab.RESTORE -> {
+                            Surface(
+                                color = IlingColors.DarkBg,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(14.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        "Zero-Identity License Restore",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        "iLing verifies only the SHA-256 hash of your anonymous license key (ILNG-PRO-... or ILNG-MAX-...). No phone number or chat identity is stored.",
+                                        color = IlingColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = licenseInput,
+                                        onValueChange = { licenseInput = it },
+                                        singleLine = true,
+                                        placeholder = { Text("ILNG-PRO-XXXX-XXXX-XXXX") },
+                                        label = { Text("License Key") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        enabled = !busy && licenseInput.isNotBlank(),
+                                        onClick = { onVerifyLicenseKey(licenseInput) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Verify & Unlock Device", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        MembershipTab.SUPPORT -> {
+                            Surface(
+                                color = IlingColors.DarkBg,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(14.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        "Active Developer Priority Desk (Max)",
+                                        color = Color(0xFF38BDF8),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    if (!proState.isMaxActive) {
+                                        Text(
+                                            "Active developer support is included with iLing Max (KES 800/year). Upgrade in the M-Pesa STK tab.",
+                                            color = IlingColors.TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    } else {
+                                        OutlinedTextField(
+                                            value = supportSubject,
+                                            onValueChange = { supportSubject = it },
+                                            singleLine = true,
+                                            label = { Text("Subject") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = supportBody,
+                                            onValueChange = { supportBody = it },
+                                            minLines = 3,
+                                            label = { Text("Issue or Custom Request") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = supportHandle,
+                                            onValueChange = { supportHandle = it },
+                                            singleLine = true,
+                                            label = { Text("Reply Handle (@telegram or Discord user)") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Button(
+                                            enabled = !busy && supportSubject.isNotBlank() && supportBody.isNotBlank(),
+                                            onClick = {
+                                                onSubmitSupport(supportSubject, supportBody, supportChannel, supportHandle)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Send Priority Support Ticket", fontWeight = FontWeight.Bold)
+                                        }
+                                        if (!supportFeedback.isNullOrBlank()) {
+                                            Text(supportFeedback, color = Color(0xFF34D399), fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Direct Merchant Recipient Box (0794463828 / +254 794 463 828)
+                    // Community Strip (Custom Icons — No Raw Links)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(IlingColors.DarkSurface)
-                            .border(1.dp, IlingColors.DarkInput, RoundedCornerShape(12.dp))
+                            .background(IlingColors.DarkBg)
+                            .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(12.dp))
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Instruction • ${selectedMethod.label} (${selectedMethod.countryTag})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            if (selectedMethod == PaymentMethodOption.MPESA_KENYA) {
-                                MpesaBrandBadge()
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF23A559).copy(alpha = 0.13f))
-                                .border(1.dp, Color(0xFF23A559).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("DIRECT TEST MERCHANT NUMBER", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                            Text(
-                                "${MerchantPaymentInfo.LOCAL_NUMBER}  (${MerchantPaymentInfo.DISPLAY_NUMBER})",
-                                color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 15.sp
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        copyMerchant(context, MerchantPaymentInfo.LOCAL_NUMBER)
-                                        onShowMessage("Copied ${MerchantPaymentInfo.LOCAL_NUMBER}")
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Copy Number", fontSize = 11.sp)
-                                }
-                                Button(
-                                    onClick = {
-                                        copyMerchant(context, MerchantPaymentInfo.LOCAL_NUMBER)
-                                        val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                                            data = Uri.parse("tel:" + Uri.encode("*334#"))
-                                        }
-                                        context.startActivity(dialIntent)
-                                        onShowMessage("Copied 0794463828 — dial *334# to send via M-Pesa")
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF43B02A)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Open M-Pesa", fontSize = 11.sp, color = Color.White)
-                                }
-                            }
-                        }
-
-                        Text(
-                            "1. Enter KES amount (Min 0.08 USD = 10 KES | 1 USD = 130 KES).\n" +
-                                "2. Enter your phone/account & tap Add Funds Securely.\n" +
-                                "3. Send funds directly to 0794463828 (+254 794 463 828).\n" +
-                                "4. Paste your M-Pesa confirmation code or SMS below to unlock Pro.",
-                            color = IlingColors.TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        )
-                        Text(
-                            "Minimum deposit: 0.08 USD = 10 KES  •  ~$usdText USD",
-                            color = Color(0xFFF87171),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    // Amount & Phone Inputs
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Amount (KES)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(0.9f)
-                        )
-                        OutlinedTextField(
-                            value = phoneInput,
-                            onValueChange = { phoneInput = it },
-                            label = {
-                                Text(
-                                    if (selectedMethod == PaymentMethodOption.MPESA_KENYA || selectedMethod == PaymentMethodOption.AIRTEL_KENYA) {
-                                        "Your Phone Number"
-                                    } else {
-                                        "Wallet / Email"
-                                    }
-                                )
-                            },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.3f)
-                        )
-                    }
-
-                    // Yellow CTA button matching reference
-                    Button(
-                        onClick = { onCreateOrder(selectedPlan, selectedMethod, kesValue, phoneInput) },
-                        enabled = !busy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFACC15),
-                            contentColor = Color(0xFF111827)
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (busy) "Processing..." else if (darajaLive && selectedMethod == PaymentMethodOption.MPESA_KENYA) {
-                                "🚀 Send M-Pesa STK Prompt"
-                            } else {
-                                "🚀 Add Funds Securely"
-                            },
-                            fontWeight = FontWeight.Black,
-                            fontSize = 14.sp
+                            "${DeveloperInfo.NAME} • Ref $telegramRefCode",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
                         )
-                    }
-
-                    if (!statusMessage.isNullOrBlank()) {
-                        Text(
-                            statusMessage,
-                            color = Color(0xFFBAE6FD),
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0FA3E2).copy(alpha = 0.14f))
-                                .padding(10.dp)
-                        )
-                    }
-
-                    if (currentOrder != null) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(IlingColors.DarkSurface)
-                                .border(1.dp, Color(0xFFFACC15).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "Order ${currentOrder.id} • ${currentOrder.amountKes} KES • ${currentOrder.status.uppercase()}",
-                                color = Color(0xFFFACC15),
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                            OutlinedTextField(
-                                value = txRefInput,
-                                onValueChange = { txRefInput = it },
-                                label = { Text("M-Pesa Code / Confirmation SMS / Tx Ref") },
-                                minLines = 2,
-                                maxLines = 3,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = { onConfirmReference(currentOrder, txRefInput) },
-                                enabled = txRefInput.isNotBlank() && !busy,
-                                colors = ButtonDefaults.buttonColors(containerColor = IlingColors.StateSuccess),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Verify Transfer & Unlock iLing Pro", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    // Pro benefits + QA Sandbox Pass
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(IlingColors.DarkSurface)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Unlocked by iLing Pro", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text("1.2s priority sync • 5s/10s burn • 30d vault • Pro badge", color = IlingColors.TextMuted, fontSize = 10.sp)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedButton(onClick = { onActivateSandbox(selectedPlan) }, enabled = !busy) {
-                            Text("QA Sandbox", fontSize = 11.sp)
-                        }
+                        CommunityIconStrip(pairingUrl = pairingUri.ifBlank { DeveloperInfo.WEB_ORIGIN }, refCode = telegramRefCode)
                     }
                 }
             }
@@ -446,94 +563,35 @@ fun ProWalletDialog(
 }
 
 @Composable
-private fun PaymentBrandChip(
-    method: PaymentMethodOption,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val borderColor = when {
-        !selected -> Color.Transparent
-        method == PaymentMethodOption.MPESA_KENYA -> Color(0xFF43B02A)
-        method == PaymentMethodOption.AIRTEL_KENYA -> Color(0xFFED1C24)
-        method == PaymentMethodOption.CARD_GLOBAL -> Color(0xFF2563EB)
-        method == PaymentMethodOption.PAYPAL_GLOBAL -> Color(0xFF0070BA)
-        else -> Color(0xFF26A17B)
-    }
-
-    val containerBg = if (method == PaymentMethodOption.CRYPTO_USDT) Color(0xFF111827) else Color.White
-
+fun MpesaBrandBadge(modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(containerBg)
-            .border(2.dp, borderColor, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFFECFDF5))
+            .border(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        when (method) {
-            PaymentMethodOption.MPESA_KENYA -> MpesaBrandBadge()
-            PaymentMethodOption.AIRTEL_KENYA -> {
-                Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFED1C24)))
-                Spacer(Modifier.width(5.dp))
-                Text("airtel money", color = Color(0xFFED1C24), fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+        Text("M", color = Color(0xFF15803D), fontWeight = FontWeight.Black, fontSize = 14.sp)
+        Canvas(modifier = Modifier.size(16.dp).padding(horizontal = 2.dp)) {
+            val h = size.height
+            val w = size.width
+            drawLine(
+                color = Color(0xFF15803D),
+                start = Offset(0f, h * 0.65f),
+                end = Offset(w, h * 0.65f),
+                strokeWidth = 3f,
+                cap = StrokeCap.Round
+            )
+            val phone = Path().apply {
+                moveTo(w * 0.25f, h * 0.15f)
+                lineTo(w * 0.78f, h * 0.15f)
+                lineTo(w * 0.78f, h * 0.85f)
+                lineTo(w * 0.25f, h * 0.85f)
+                close()
             }
-            PaymentMethodOption.CARD_GLOBAL -> {
-                Text("VISA", color = Color(0xFF1A1F71), fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, fontSize = 12.sp)
-                Spacer(Modifier.width(5.dp))
-                Canvas(modifier = Modifier.size(width = 22.dp, height = 14.dp)) {
-                    drawCircle(color = Color(0xFFEB001B), radius = 6.dp.toPx(), center = Offset(6.dp.toPx(), size.height / 2))
-                    drawCircle(color = Color(0xFFF79E1B).copy(alpha = 0.88f), radius = 6.dp.toPx(), center = Offset(14.dp.toPx(), size.height / 2))
-                }
-            }
-            PaymentMethodOption.PAYPAL_GLOBAL -> {
-                Text("Pay", color = Color(0xFF003087), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                Text("Pal", color = Color(0xFF0070BA), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-            }
-            PaymentMethodOption.CRYPTO_USDT -> {
-                Box(
-                    modifier = Modifier.size(16.dp).clip(CircleShape).background(Color(0xFF26A17B)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("₮", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                }
-                Spacer(Modifier.width(5.dp))
-                Text("USDT / BTC", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-            }
+            drawPath(phone, color = Color(0xFFDC2626), style = Stroke(width = 2.4f))
         }
+        Text("PESA", color = Color(0xFF15803D), fontWeight = FontWeight.Black, fontSize = 14.sp)
     }
 }
-
-@Composable
-private fun MpesaBrandBadge() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("M", color = Color(0xFF1F2937), fontWeight = FontWeight.Black, fontSize = 13.sp)
-        Spacer(Modifier.width(2.dp))
-        Canvas(modifier = Modifier.size(width = 14.dp, height = 18.dp)) {
-            drawRoundRect(
-                color = Color(0xFF43B02A),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
-            )
-            drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(2.5.dp.toPx(), 3.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width - 5.dp.toPx(), size.height - 8.dp.toPx())
-            )
-            val wave = Path().apply {
-                moveTo(0f, size.height * 0.55f)
-                cubicTo(size.width * 0.35f, size.height * 0.25f, size.width * 0.65f, size.height * 0.85f, size.width, size.height * 0.4f)
-            }
-            drawPath(path = wave, color = Color(0xFFE11D48), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
-        }
-        Spacer(Modifier.width(2.dp))
-        Text("PESA", color = Color(0xFF43B02A), fontWeight = FontWeight.Black, fontSize = 12.sp)
-    }
-}
-
-private fun copyMerchant(context: Context, number: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    cm?.setPrimaryClip(ClipData.newPlainText("M-Pesa Test Number", number))
-}
-
-private fun formatDate(ms: Long): String =
-    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(ms))

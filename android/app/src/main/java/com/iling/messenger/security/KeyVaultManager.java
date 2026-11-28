@@ -78,6 +78,12 @@ public final class KeyVaultManager {
         }
     }
 
+    public synchronized IdentityKeyPair rotateIdentity() {
+        IdentityKeyPair fresh = IdentityKeyPair.generate();
+        saveIdentity(fresh);
+        return fresh;
+    }
+
     public synchronized byte[] getOrCreateDatabasePassphrase() {
         File dbFile = new File(appContext.getFilesDir(), FILE_DB_KEY);
         if (dbFile.exists()) {

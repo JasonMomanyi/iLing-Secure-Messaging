@@ -77,20 +77,27 @@ data class PrivacyNetworkState(
     val defaultBurnMs: Long = 3_600_000L,
     val transportMode: TransportMode = TransportMode.INTERNET_RELAY,
     val relayUrl: String = "https://iling-secure-v1.pages.dev",
+    val backupRelayUrl: String = "",
+    val vaultPinHash: String = "",
     val guideDismissed: Boolean = false
 )
 
 data class ProEntitlementState(
     val active: Boolean = false,
-    val planId: String = "free",
+    val tier: String = "free",
     val planLabel: String = "Free Core",
-    val passToken: String = "",
-    val orderId: String = "",
+    val licenseKey: String = "",
     val expiresAtMs: Long = 0L,
+    val activeSupport: Boolean = false,
     val sandbox: Boolean = false
 ) {
     val isProActive: Boolean
-        get() = active && expiresAtMs > System.currentTimeMillis()
+        get() = active && (expiresAtMs == 0L || expiresAtMs > System.currentTimeMillis()) &&
+            (tier == "pro" || tier == "max")
+
+    val isMaxActive: Boolean
+        get() = active && (expiresAtMs == 0L || expiresAtMs > System.currentTimeMillis()) &&
+            tier == "max"
 }
 
 class PreferencesRepository(context: Context) {
@@ -141,6 +148,8 @@ class PreferencesRepository(context: Context) {
             .putLong("priv_burn_ms", next.defaultBurnMs)
             .putString("net_transport", next.transportMode.name)
             .putString("net_relay_url", next.relayUrl)
+            .putString("net_backup_relay_url", next.backupRelayUrl)
+            .putString("priv_vault_pin", next.vaultPinHash)
             .putBoolean("guide_dismissed", next.guideDismissed)
             .apply()
     }
@@ -150,11 +159,11 @@ class PreferencesRepository(context: Context) {
         _pro.value = next
         prefs.edit()
             .putBoolean("pro_active", next.active)
-            .putString("pro_plan_id", next.planId)
+            .putString("pro_tier", next.tier)
             .putString("pro_plan_label", next.planLabel)
-            .putString("pro_pass_token", next.passToken)
-            .putString("pro_order_id", next.orderId)
+            .putString("pro_license_key", next.licenseKey)
             .putLong("pro_expires_at", next.expiresAtMs)
+            .putBoolean("pro_active_support", next.activeSupport)
             .putBoolean("pro_sandbox", next.sandbox)
             .apply()
     }
@@ -183,6 +192,8 @@ class PreferencesRepository(context: Context) {
             defaultBurnMs = prefs.getLong("priv_burn_ms", 3_600_000L),
             transportMode = mode,
             relayUrl = prefs.getString("net_relay_url", "https://iling-secure-v1.pages.dev") ?: "https://iling-secure-v1.pages.dev",
+            backupRelayUrl = prefs.getString("net_backup_relay_url", "") ?: "",
+            vaultPinHash = prefs.getString("priv_vault_pin", "") ?: "",
             guideDismissed = prefs.getBoolean("guide_dismissed", false)
         )
     }
@@ -190,16 +201,17 @@ class PreferencesRepository(context: Context) {
     private fun loadPro(): ProEntitlementState {
         val active = prefs.getBoolean("pro_active", false)
         val expires = prefs.getLong("pro_expires_at", 0L)
-        if (!active || expires <= System.currentTimeMillis()) {
+        val tier = prefs.getString("pro_tier", "free") ?: "free"
+        if (!active || (expires > 0L && expires <= System.currentTimeMillis()) || (tier != "pro" && tier != "max")) {
             return ProEntitlementState()
         }
         return ProEntitlementState(
             active = true,
-            planId = prefs.getString("pro_plan_id", "test_pass") ?: "test_pass",
-            planLabel = prefs.getString("pro_plan_label", "iLing Pro") ?: "iLing Pro",
-            passToken = prefs.getString("pro_pass_token", "") ?: "",
-            orderId = prefs.getString("pro_order_id", "") ?: "",
+            tier = tier,
+            planLabel = prefs.getString("pro_plan_label", if (tier == "max") "iLing Max" else "iLing Pro") ?: "iLing Pro",
+            licenseKey = prefs.getString("pro_license_key", "") ?: "",
             expiresAtMs = expires,
+            activeSupport = prefs.getBoolean("pro_active_support", tier == "max"),
             sandbox = prefs.getBoolean("pro_sandbox", false)
         )
     }

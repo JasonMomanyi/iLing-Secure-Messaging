@@ -10,7 +10,8 @@ public enum MessageKind {
     READ_ACK((byte) 4),
     BURN_NOTIFY((byte) 5),
     SCREENSHOT_ALERT((byte) 6),
-    HANDSHAKE_HELLO((byte) 7);
+    HANDSHAKE_HELLO((byte) 7),
+    REACTION((byte) 8);
 
     private final byte code;
 

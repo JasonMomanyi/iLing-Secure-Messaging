@@ -61,6 +61,7 @@ import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.WallpaperPreset
+import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.theme.IlingColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -72,6 +73,8 @@ fun SettingsScreen(
     privacy: PrivacyNetworkState,
     myFingerprint: String,
     myRecipientHash: String,
+    myPairingUri: String = DeveloperInfo.WEB_ORIGIN,
+    telegramRefCode: String = "ILNG-TG-SECURE",
     onBack: () -> Unit,
     onOpenPro: () -> Unit,
     onUpdateProfile: (name: String, handle: String, status: String, colorHex: Long) -> Unit,
@@ -84,6 +87,10 @@ fun SettingsScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onChangeDefaultBurn: (Long) -> Unit,
     onUpdateRelayUrl: (String) -> Unit,
+    onUpdateBackupRelayUrl: (String) -> Unit = {},
+    onSetVaultPin: (String) -> Unit = {},
+    onActivateDecoy: () -> Unit = {},
+    onRotateIdentity: () -> Unit = {},
     onExportBackup: (String) -> Result<String>,
     onImportBackup: (String, String) -> Result<Unit>,
     modifier: Modifier = Modifier
@@ -94,6 +101,8 @@ fun SettingsScreen(
     var handle by remember(profile.handle) { mutableStateOf(profile.handle) }
     var status by remember(profile.status) { mutableStateOf(profile.status) }
     var relayUrl by remember(privacy.relayUrl) { mutableStateOf(privacy.relayUrl) }
+    var backupRelayUrl by remember(privacy.backupRelayUrl) { mutableStateOf(privacy.backupRelayUrl) }
+    var vaultPin by remember(privacy.vaultPinHash) { mutableStateOf(privacy.vaultPinHash) }
     var backupPassphrase by remember { mutableStateOf("") }
     var backupBlob by remember { mutableStateOf("") }
     var backupMessage by remember { mutableStateOf<String?>(null) }
@@ -123,13 +132,13 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // iLing Pro & Mobile Money
-            SettingsSection("ILING PRO & WALLET", Color(0xFF38BDF8)) {
+            // iLing Pro & Max Subscription
+            SettingsSection("ILING PRO & MAX", Color(0xFF38BDF8)) {
                 Text(
                     text = if (proState.isProActive) {
-                        "${proState.planLabel} Active • Pass ${proState.passToken}"
+                        "${proState.planLabel} Active • License ${proState.licenseKey.ifBlank { proState.tier.uppercase() }}"
                     } else {
-                        "Upgrade for 1.2s priority sync, 5s/10s Stealth Burn & 30-day Vault. Direct M-Pesa test transfers route to 0794463828 (+254 794 463 828)."
+                        "Pro (KES 200 one-time) unlocks 1.2s priority sync, 256B padding, 5s/10s burn & Decoy Lock. Max (KES 800/yr) adds Active Developer Support, Secret Vault PIN & key rotation."
                     },
                     color = IlingColors.TextSecondary,
                     fontSize = 12.sp,
@@ -138,13 +147,13 @@ fun SettingsScreen(
                 Button(
                     onClick = onOpenPro,
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFACC15),
-                        contentColor = Color(0xFF111827)
+                        containerColor = if (proState.isMaxActive) Color(0xFF38BDF8) else Color(0xFFFACC15),
+                        contentColor = Color(0xFF0F172A)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (proState.isProActive) "Manage Pro Pass & Add Funds" else "Upgrade with M-Pesa / Card / Crypto",
+                        text = if (proState.isProActive) "Manage License & Max Support" else "Pay with M-Pesa STK",
                         fontWeight = FontWeight.Black,
                         fontSize = 12.sp
                     )
@@ -412,30 +421,69 @@ fun SettingsScreen(
                 Button(onClick = { onUpdateRelayUrl(relayUrl) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Apply Relay URL")
                 }
+
+                // Pro & Max Privacy Toolkit
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { if (proState.isProActive) onActivateDecoy() else onOpenPro() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (proState.isProActive) "Decoy Lock" else "Decoy (Pro)", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { if (proState.isMaxActive) onRotateIdentity() else onOpenPro() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (proState.isMaxActive) "Rotate Keys" else "Rotate (Max)", fontSize = 11.sp)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = vaultPin,
+                    onValueChange = { vaultPin = it },
+                    label = { Text("Secret Vault PIN (Max)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { if (proState.isMaxActive) onSetVaultPin(vaultPin) else onOpenPro() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Vault PIN")
+                }
+
+                OutlinedTextField(
+                    value = backupRelayUrl,
+                    onValueChange = { backupRelayUrl = it },
+                    label = { Text("Backup Failover Relay URL (Max)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { if (proState.isMaxActive) onUpdateBackupRelayUrl(backupRelayUrl) else onOpenPro() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Backup Relay")
+                }
             }
 
-            // Developer & App Releases
-            SettingsSection("DEVELOPER & COMMUNITY", accent) {
+            // Community & Releases (Custom Icons Only)
+            SettingsSection("COMMUNITY & RELEASES", accent) {
                 Text(
-                    text = "${DeveloperInfo.NAME} • Creator of iLing Secure Messaging",
+                    text = "${DeveloperInfo.NAME} • Ref $telegramRefCode",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
-                DeveloperLinkRow("Website", DeveloperInfo.WEBSITE_DISPLAY) {
-                    openExternalUrl(context, DeveloperInfo.WEBSITE_URL)
-                }
-                DeveloperLinkRow("Discord Profile", "ID: ${DeveloperInfo.DISCORD_USER_ID}") {
-                    openExternalUrl(context, DeveloperInfo.DISCORD_PROFILE_URL)
-                }
-                DeveloperLinkRow("Discord Server", DeveloperInfo.DISCORD_SERVER_URL) {
-                    openExternalUrl(context, DeveloperInfo.DISCORD_SERVER_URL)
-                }
+                CommunityIconStrip(
+                    pairingUrl = myPairingUri,
+                    refCode = telegramRefCode
+                )
                 OutlinedButton(
                     onClick = { openExternalUrl(context, DeveloperInfo.LATEST_RELEASE_URL) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Check Latest GitHub Releases ↗", fontSize = 12.sp)
+                    Text("Download Latest Android APK", fontSize = 12.sp)
                 }
             }
 

@@ -1,203 +1,128 @@
 interface Env {
     DB: D1Database;
+    // Safaricom Daraja Lipa Na M-Pesa Express
     MPESA_CONSUMER_KEY?: string;
     MPESA_CONSUMER_SECRET?: string;
     MPESA_SHORTCODE?: string;
     MPESA_PASSKEY?: string;
     MPESA_TRANSACTION_TYPE?: string;
     MPESA_ENV?: string;
-    ILING_PASS_SECRET?: string;
+    // PayHero Kenya v2 STK Push (direct personal/till channel routing)
+    PAYHERO_API_USERNAME?: string;
+    PAYHERO_API_PASSWORD?: string;
+    PAYHERO_CHANNEL_ID?: string;
+    ILING_LICENSE_SALT?: string;
 }
 
-const MERCHANT_LOCAL_NUMBER = "0794463828";
-const MERCHANT_MSISDN = "254794463828";
-const MERCHANT_DISPLAY = "+254 794 463 828";
-const FX_KES_PER_USD = 130;
+type TierId = "pro" | "max";
 
-interface PlanSpec {
-    id: string;
-    label: string;
-    minKes: number;
-    defaultUsdCents: number;
+interface PlanConfig {
+    id: TierId;
+    name: string;
+    kesAmount: number;
+    billingCycle: "one-time" | "yearly";
     durationDays: number;
+    activeSupport: boolean;
 }
 
-const PLANS: Record<string, PlanSpec> = {
-    test_pass: {
-        id: "test_pass",
-        label: "iLing Test Service",
-        minKes: 10,
-        defaultUsdCents: 8,
-        durationDays: 7,
+const PLANS: Record<TierId, PlanConfig> = {
+    pro: {
+        id: "pro",
+        name: "iLing Pro",
+        kesAmount: 200,
+        billingCycle: "one-time",
+        durationDays: 0,
+        activeSupport: false,
     },
-    pro_monthly: {
-        id: "pro_monthly",
-        label: "iLing Pro Monthly",
-        minKes: 259,
-        defaultUsdCents: 199,
-        durationDays: 30,
-    },
-    pro_lifetime: {
-        id: "pro_lifetime",
-        label: "iLing Vault Lifetime",
-        minKes: 1299,
-        defaultUsdCents: 999,
-        durationDays: 3650,
+    max: {
+        id: "max",
+        name: "iLing Max",
+        kesAmount: 800,
+        billingCycle: "yearly",
+        durationDays: 365,
+        activeSupport: true,
     },
 };
 
-const ALLOWED_METHODS = new Set([
-    "mpesa_kenya",
-    "airtel_kenya",
-    "card_global",
-    "paypal_global",
-    "crypto_usdt",
-]);
-
+const PRO_FOREVER_EXPIRY_MS = 4102444800000; // 2100-01-01 UTC
 const CORS_HEADERS: Record<string, string> = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body), {
         status,
-        headers: {
-            "Content-Type": "application/json",
-            ...CORS_HEADERS,
-        },
+        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
     });
 }
 
 async function ensureSchema(db: D1Database): Promise<void> {
     await db.batch([
         db.prepare(
-            `CREATE TABLE IF NOT EXISTS payment_orders (
-                id TEXT PRIMARY KEY,
-                recipient_hash TEXT NOT NULL,
-                plan_id TEXT NOT NULL,
-                method TEXT NOT NULL,
-                amount_kes INTEGER NOT NULL,
-                amount_usd_cents INTEGER NOT NULL,
-                payer_phone TEXT,
-                merchant_number TEXT NOT NULL DEFAULT '254794463828',
-                external_ref TEXT,
-                checkout_request_id TEXT,
-                status TEXT NOT NULL DEFAULT 'pending',
-                mode TEXT NOT NULL DEFAULT 'direct_send_money',
-                created_at INTEGER DEFAULT (strftime('%s', 'now')),
-                updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+            `CREATE TABLE IF NOT EXISTS anonymous_licenses (
+                token_hash TEXT PRIMARY KEY,
+                tier TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                sandbox INTEGER NOT NULL DEFAULT 0,
+                expires_at INTEGER NOT NULL,
+                issued_at INTEGER NOT NULL
             )`
         ),
         db.prepare(
-            `CREATE TABLE IF NOT EXISTS pro_passes (
-                recipient_hash TEXT PRIMARY KEY,
+            `CREATE TABLE IF NOT EXISTS stk_sessions (
+                id TEXT PRIMARY KEY,
                 plan_id TEXT NOT NULL,
-                pass_token TEXT NOT NULL,
-                order_id TEXT NOT NULL,
-                active INTEGER NOT NULL DEFAULT 1,
-                expires_at INTEGER NOT NULL,
-                updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+                gateway TEXT NOT NULL,
+                checkout_request_id TEXT,
+                external_ref TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                result_desc TEXT,
+                issued_key TEXT,
+                created_at INTEGER NOT NULL
+            )`
+        ),
+        db.prepare(
+            `CREATE TABLE IF NOT EXISTS support_tickets (
+                id TEXT PRIMARY KEY,
+                license_hash TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                preferred_channel TEXT NOT NULL,
+                contact_handle TEXT,
+                subject TEXT NOT NULL,
+                message TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at INTEGER NOT NULL
             )`
         ),
     ]);
 }
 
-function normalizeKenyaPhone(raw: string): string | null {
+function normalizeKenyaMsisdn(raw: string): string | null {
     const cleaned = raw.replace(/[\s\-+()]/g, "");
-    if (!cleaned) return null;
     if (/^254[17]\d{8}$/.test(cleaned)) return cleaned;
     if (/^0[17]\d{8}$/.test(cleaned)) return "254" + cleaned.slice(1);
     if (/^[17]\d{8}$/.test(cleaned)) return "254" + cleaned;
     return null;
 }
 
-function parseTransactionRef(method: string, rawProof: string): { ok: boolean; ref?: string; error?: string } {
-    const trimmed = rawProof.trim();
-    if (!trimmed) {
-        return { ok: false, error: "Enter the transaction reference or M-Pesa confirmation SMS." };
-    }
-
-    if (method === "mpesa_kenya") {
-        const upper = trimmed.toUpperCase();
-        // Extract standard 10-character M-Pesa receipt code (e.g. SJ72X9K1PQ)
-        const mpesaCodeMatch = upper.match(/\b([A-Z][A-Z0-9]{9})\b/);
-        if (!mpesaCodeMatch) {
-            return {
-                ok: false,
-                error: "Enter a valid 10-character M-Pesa code (e.g. TJ48X9P2KQ) or full confirmation SMS.",
-            };
-        }
-        // If pasted full SMS text, verify recipient matches test merchant number if phone appears in SMS
-        if (upper.includes("SENT TO") && /\b0?7\d{8}\b|\b2547\d{8}\b/.test(upper)) {
-            const matchesMerchant =
-                upper.includes(MERCHANT_LOCAL_NUMBER) ||
-                upper.includes(MERCHANT_MSISDN) ||
-                upper.includes("794463828");
-            if (!matchesMerchant) {
-                return {
-                    ok: false,
-                    error: `SMS recipient does not match test M-Pesa number ${MERCHANT_LOCAL_NUMBER} (${MERCHANT_DISPLAY}).`,
-                };
-            }
-        }
-        return { ok: true, ref: mpesaCodeMatch[1] };
-    }
-
-    if (method === "airtel_kenya") {
-        const cleaned = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, "");
-        if (cleaned.length < 8) {
-            return { ok: false, error: "Enter a valid Airtel Money transaction ID (8+ characters)." };
-        }
-        return { ok: true, ref: cleaned.slice(0, 32) };
-    }
-
-    const refClean = trimmed.replace(/\s+/g, "");
-    if (refClean.length < 6 || refClean.length > 120) {
-        return { ok: false, error: "Enter a valid transaction reference (6–120 characters)." };
-    }
-    return { ok: true, ref: refClean };
-}
-
-function resolvePlanByAmount(requestedPlanId: string, customKes?: number): {
-    plan: PlanSpec;
-    amountKes: number;
-    amountUsdCents: number;
-} {
-    const requested = PLANS[requestedPlanId] || PLANS.test_pass;
-    const kes =
-        typeof customKes === "number" && Number.isFinite(customKes) && customKes >= 10
-            ? Math.round(customKes)
-            : requested.minKes;
-
-    let plan = requested;
-    if (kes >= PLANS.pro_lifetime.minKes) {
-        plan = PLANS.pro_lifetime;
-    } else if (kes >= PLANS.pro_monthly.minKes) {
-        plan = PLANS.pro_monthly;
-    } else {
-        plan = PLANS.test_pass;
-    }
-
-    const usdCents = Math.max(8, Math.round((kes / FX_KES_PER_USD) * 100));
-    return { plan, amountKes: kes, amountUsdCents: usdCents };
-}
-
-function darajaTimestamp(): string {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
+// Strict East Africa Time (UTC+3) YYYYMMDDHHmmss required by Safaricom Daraja
+function getEatTimestamp(): string {
+    const now = new Date();
+    const eat = new Date(now.getTime() + 3 * 3600_000);
+    const p = (n: number) => String(n).padStart(2, "0");
     return (
-        d.getUTCFullYear() +
-        pad(d.getUTCMonth() + 1) +
-        pad(d.getUTCDate()) +
-        pad(d.getUTCHours()) +
-        pad(d.getUTCMinutes()) +
-        pad(d.getUTCSeconds())
+        eat.getUTCFullYear() +
+        p(eat.getUTCMonth() + 1) +
+        p(eat.getUTCDate()) +
+        p(eat.getUTCHours()) +
+        p(eat.getUTCMinutes()) +
+        p(eat.getUTCSeconds())
     );
 }
 
-function hasDarajaConfig(env: Env): boolean {
+function hasDaraja(env: Env): boolean {
     return Boolean(
         env.MPESA_CONSUMER_KEY &&
             env.MPESA_CONSUMER_SECRET &&
@@ -206,172 +131,350 @@ function hasDarajaConfig(env: Env): boolean {
     );
 }
 
-async function initiateDarajaStkPush(
+function hasPayHero(env: Env): boolean {
+    return Boolean(env.PAYHERO_API_USERNAME && env.PAYHERO_API_PASSWORD && env.PAYHERO_CHANNEL_ID);
+}
+
+async function getDarajaAccessToken(env: Env): Promise<{ token: string; baseUrl: string }> {
+    const baseUrl =
+        env.MPESA_ENV === "production"
+            ? "https://api.safaricom.co.ke"
+            : "https://sandbox.safaricom.co.ke";
+    const creds = btoa(`${env.MPESA_CONSUMER_KEY}:${env.MPESA_CONSUMER_SECRET}`);
+    const res = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+        headers: {
+            Authorization: `Basic ${creds}`,
+            "User-Agent": "iLing-Cloudflare-Payments/3.0",
+        },
+    });
+    if (!res.ok) {
+        throw new Error(`Daraja auth rejected (${res.status})`);
+    }
+    const data = (await res.json()) as { access_token?: string };
+    if (!data.access_token) throw new Error("Daraja returned no access token");
+    return { token: data.access_token, baseUrl };
+}
+
+async function initiateDarajaStk(
     env: Env,
     callbackUrl: string,
     phoneMsisdn: string,
     amountKes: number,
-    orderId: string
-): Promise<{
-    ok: boolean;
-    checkoutRequestId?: string;
-    customerMessage?: string;
-    error?: string;
-}> {
-    const base =
-        env.MPESA_ENV === "production"
-            ? "https://api.safaricom.co.ke"
-            : "https://sandbox.safaricom.co.ke";
+    sessionId: string,
+    planLabel: string
+): Promise<{ checkoutRequestId: string; customerMessage: string }> {
+    const { token, baseUrl } = await getDarajaAccessToken(env);
+    const ts = getEatTimestamp();
+    const shortcode = env.MPESA_SHORTCODE!.trim();
+    const password = btoa(`${shortcode}${env.MPESA_PASSKEY!.trim()}${ts}`);
+    const txType = env.MPESA_TRANSACTION_TYPE || "CustomerPayBillOnline";
 
-    const auth = btoa(`${env.MPESA_CONSUMER_KEY}:${env.MPESA_CONSUMER_SECRET}`);
-    const tokenRes = await fetch(`${base}/oauth/v1/generate?grant_type=client_credentials`, {
-        headers: { Authorization: `Basic ${auth}` },
-    });
-    if (!tokenRes.ok) {
-        return { ok: false, error: `Daraja OAuth failed (${tokenRes.status})` };
-    }
-    const tokenJson = (await tokenRes.json()) as { access_token?: string };
-    const accessToken = tokenJson.access_token;
-    if (!accessToken) {
-        return { ok: false, error: "Daraja returned empty access token" };
-    }
-
-    const ts = darajaTimestamp();
-    const shortcode = env.MPESA_SHORTCODE!;
-    const password = btoa(`${shortcode}${env.MPESA_PASSKEY!}${ts}`);
-
-    const stkBody = {
-        BusinessShortCode: shortcode,
-        Password: password,
-        Timestamp: ts,
-        TransactionType: env.MPESA_TRANSACTION_TYPE || "CustomerPayBillOnline",
-        Amount: amountKes,
-        PartyA: phoneMsisdn,
-        PartyB: shortcode,
-        PhoneNumber: phoneMsisdn,
-        CallBackURL: callbackUrl,
-        AccountReference: orderId,
-        TransactionDesc: "iLing Pro Service",
-    };
-
-    const stkRes = await fetch(`${base}/mpesa/stkpush/v1/processrequest`, {
+    const res = await fetch(`${baseUrl}/mpesa/stkpush/v1/processrequest`, {
         method: "POST",
         headers: {
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
+            "User-Agent": "iLing-Cloudflare-Payments/3.0",
         },
-        body: JSON.stringify(stkBody),
+        body: JSON.stringify({
+            BusinessShortCode: shortcode,
+            Password: password,
+            Timestamp: ts,
+            TransactionType: txType,
+            Amount: Math.round(amountKes),
+            PartyA: phoneMsisdn,
+            PartyB: shortcode,
+            PhoneNumber: phoneMsisdn,
+            CallBackURL: callbackUrl,
+            AccountReference: sessionId.slice(0, 12),
+            TransactionDesc: planLabel.slice(0, 13),
+        }),
     });
-    const stkJson = (await stkRes.json()) as any;
-    if (!stkRes.ok || stkJson.ResponseCode !== "0") {
-        return {
-            ok: false,
-            error: stkJson.errorMessage || stkJson.ResponseDescription || "Daraja STK push declined",
-        };
+    const out = (await res.json()) as any;
+    if (!res.ok || String(out.ResponseCode) !== "0" || !out.CheckoutRequestID) {
+        throw new Error(out.errorMessage || out.ResponseDescription || "Daraja STK rejected");
     }
-
     return {
-        ok: true,
-        checkoutRequestId: stkJson.CheckoutRequestID,
-        customerMessage: stkJson.CustomerMessage || "Check your phone and enter M-Pesa PIN.",
+        checkoutRequestId: String(out.CheckoutRequestID),
+        customerMessage: String(out.CustomerMessage || "Enter your M-Pesa PIN on your phone."),
     };
 }
 
-async function grantProPass(
+async function queryDarajaStk(
+    env: Env,
+    checkoutRequestId: string
+): Promise<{ state: "pending" | "confirmed" | "failed"; desc: string }> {
+    const { token, baseUrl } = await getDarajaAccessToken(env);
+    const ts = getEatTimestamp();
+    const shortcode = env.MPESA_SHORTCODE!.trim();
+    const password = btoa(`${shortcode}${env.MPESA_PASSKEY!.trim()}${ts}`);
+
+    const res = await fetch(`${baseUrl}/mpesa/stkpushquery/v1/query`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            "User-Agent": "iLing-Cloudflare-Payments/3.0",
+        },
+        body: JSON.stringify({
+            BusinessShortCode: shortcode,
+            Password: password,
+            Timestamp: ts,
+            CheckoutRequestID: checkoutRequestId,
+        }),
+    });
+    const out = (await res.json()) as any;
+    const errCode = String(out.errorCode || "");
+    const resultCode = out.ResultCode !== undefined ? String(out.ResultCode) : "";
+    const resultDesc = String(out.ResultDesc || out.errorMessage || "");
+
+    // 4999 & 500.001.1001 mean STK popup is still awaiting PIN confirmation
+    if (errCode === "500.001.1001" || resultCode === "4999" || resultCode === "") {
+        return { state: "pending", desc: resultDesc || "Awaiting M-Pesa PIN confirmation..." };
+    }
+    if (resultCode === "0") {
+        return { state: "confirmed", desc: resultDesc || "M-Pesa payment confirmed." };
+    }
+    return { state: "failed", desc: resultDesc || `M-Pesa request ended (${resultCode})` };
+}
+
+async function initiatePayHeroStk(
+    env: Env,
+    callbackUrl: string,
+    phoneMsisdn: string,
+    amountKes: number,
+    sessionId: string
+): Promise<{ externalRef: string; customerMessage: string }> {
+    const creds = btoa(`${env.PAYHERO_API_USERNAME}:${env.PAYHERO_API_PASSWORD}`);
+    const localPhone = "0" + phoneMsisdn.slice(3);
+    const res = await fetch("https://backend.payhero.co.ke/api/v2/payments", {
+        method: "POST",
+        headers: {
+            Authorization: `Basic ${creds}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            amount: Math.round(amountKes),
+            phone_number: localPhone,
+            channel_id: Number(env.PAYHERO_CHANNEL_ID),
+            provider: "m-pesa",
+            external_reference: sessionId,
+            callback_url: callbackUrl,
+        }),
+    });
+    const out = (await res.json()) as any;
+    if (!res.ok || out.success === false) {
+        throw new Error(out.error_message || out.message || "PayHero STK failed");
+    }
+    return {
+        externalRef: String(out.reference || out.CheckoutRequestID || sessionId),
+        customerMessage: "M-Pesa prompt sent to your phone. Enter PIN to activate.",
+    };
+}
+
+async function queryPayHeroStk(
+    env: Env,
+    reference: string
+): Promise<{ state: "pending" | "confirmed" | "failed"; desc: string; receipt?: string }> {
+    const creds = btoa(`${env.PAYHERO_API_USERNAME}:${env.PAYHERO_API_PASSWORD}`);
+    const res = await fetch(
+        `https://backend.payhero.co.ke/api/v2/transaction-status?reference=${encodeURIComponent(reference)}`,
+        {
+            headers: {
+                Authorization: `Basic ${creds}`,
+                "Content-Type": "application/json",
+            },
+        }
+    );
+    if (!res.ok) return { state: "pending", desc: "Awaiting M-Pesa confirmation..." };
+    const out = (await res.json()) as any;
+    const st = String(out.status || "").toUpperCase();
+    if (st === "SUCCESS") {
+        return {
+            state: "confirmed",
+            desc: "Payment confirmed.",
+            receipt: String(out.provider_reference || out.third_party_reference || reference),
+        };
+    }
+    if (st === "FAILED") {
+        return { state: "failed", desc: "Payment was cancelled or failed." };
+    }
+    return { state: "pending", desc: "Awaiting M-Pesa PIN confirmation..." };
+}
+
+async function sha256Hex(input: string): Promise<string> {
+    const bytes = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashLicenseKey(env: Env, licenseKey: string): Promise<string> {
+    const salt = env.ILING_LICENSE_SALT || "iling-zero-link-v3";
+    return await sha256Hex(`${salt}:${licenseKey.trim().toUpperCase()}`);
+}
+
+async function mintAnonymousLicense(
     db: D1Database,
-    recipientHash: string,
-    plan: PlanSpec,
-    orderId: string,
-    envSecret?: string
-): Promise<{ passToken: string; expiresAtMs: number }> {
-    const expiresAtMs = Date.now() + plan.durationDays * 86_400_000;
-    const raw = `${recipientHash.slice(0, 10)}:${plan.id}:${orderId}:${expiresAtMs}`;
-    const msgBytes = new TextEncoder().encode((envSecret || "iling-public-pass-v1") + ":" + raw);
-    const digest = await crypto.subtle.digest("SHA-256", msgBytes);
-    const hex = Array.from(new Uint8Array(digest))
-        .slice(0, 6)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("")
-        .toUpperCase();
-    const passToken = `ILPRO-${plan.id.toUpperCase()}-${hex}`;
+    env: Env,
+    plan: PlanConfig,
+    sandbox: boolean
+): Promise<{ licenseKey: string; tokenHash: string; tier: TierId; expiresAtMs: number }> {
+    const rand = new Uint8Array(12);
+    crypto.getRandomValues(rand);
+    const chunks = Array.from(rand, (b) => b.toString(16).padStart(2, "0").toUpperCase()).join("");
+    const prefix = sandbox ? "SBX" : plan.id.toUpperCase();
+    const licenseKey = `ILNG-${prefix}-${chunks.slice(0, 4)}-${chunks.slice(4, 8)}-${chunks.slice(8, 12)}-${chunks.slice(12, 16)}`;
+    const tokenHash = await hashLicenseKey(env, licenseKey);
+    const now = Date.now();
+    const expiresAtMs =
+        plan.durationDays > 0 ? now + plan.durationDays * 86_400_000 : PRO_FOREVER_EXPIRY_MS;
 
     await db
         .prepare(
-            `INSERT INTO pro_passes (recipient_hash, plan_id, pass_token, order_id, active, expires_at, updated_at)
-             VALUES (?, ?, ?, ?, 1, ?, strftime('%s', 'now'))
-             ON CONFLICT(recipient_hash) DO UPDATE SET
-               plan_id = excluded.plan_id,
-               pass_token = excluded.pass_token,
-               order_id = excluded.order_id,
-               active = 1,
-               expires_at = excluded.expires_at,
-               updated_at = strftime('%s', 'now')`
+            `INSERT INTO anonymous_licenses (token_hash, tier, status, sandbox, expires_at, issued_at)
+             VALUES (?, ?, 'active', ?, ?, ?)`
         )
-        .bind(recipientHash, plan.id, passToken, orderId, expiresAtMs)
+        .bind(tokenHash, plan.id, sandbox ? 1 : 0, expiresAtMs, now)
         .run();
 
-    return { passToken, expiresAtMs };
+    return { licenseKey, tokenHash, tier: plan.id, expiresAtMs };
 }
 
-export const onRequestOptions: PagesFunction<Env> = async () => {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
-};
+export const onRequestOptions: PagesFunction<Env> = async () =>
+    new Response(null, { status: 204, headers: CORS_HEADERS });
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
     const { request, env } = context;
     try {
         await ensureSchema(env.DB);
         const url = new URL(request.url);
-        const recipientHash = url.searchParams.get("recipient_hash") || "";
-        const orderId = url.searchParams.get("order_id") || "";
+        const sessionId = url.searchParams.get("session_id") || "";
 
-        if (orderId) {
-            const order = await env.DB.prepare(
-                "SELECT id, recipient_hash, plan_id, method, amount_kes, amount_usd_cents, payer_phone, merchant_number, external_ref, status, mode, created_at FROM payment_orders WHERE id = ?"
+        if (sessionId) {
+            const session = (await env.DB.prepare(
+                "SELECT id, plan_id, gateway, checkout_request_id, external_ref, status, result_desc, issued_key, created_at FROM stk_sessions WHERE id = ?"
             )
-                .bind(orderId)
-                .first();
-            const passRow = recipientHash
-                ? await env.DB.prepare(
-                      "SELECT recipient_hash, plan_id, pass_token, order_id, active, expires_at FROM pro_passes WHERE recipient_hash = ?"
-                  )
-                      .bind(recipientHash)
-                      .first()
-                : null;
-            return jsonResponse({ order: order ?? null, activePass: passRow ?? null });
+                .bind(sessionId)
+                .first()) as any;
+            if (!session) return json({ error: "STK session expired" }, 404);
+
+            // Actively poll upstream gateway while pending so webhooks aren't a single point of failure
+            if (session.status === "pending") {
+                const plan = PLANS[session.plan_id as TierId] || PLANS.pro;
+                if (session.gateway === "daraja" && hasDaraja(env) && session.checkout_request_id) {
+                    const q = await queryDarajaStk(env, session.checkout_request_id);
+                    if (q.state === "confirmed") {
+                        const lic = await mintAnonymousLicense(env.DB, env, plan, false);
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'confirmed', result_desc = ?, issued_key = ? WHERE id = ?"
+                        )
+                            .bind(q.desc, lic.licenseKey, session.id)
+                            .run();
+                        return json({
+                            sessionId: session.id,
+                            status: "confirmed",
+                            tier: lic.tier,
+                            planName: plan.name,
+                            licenseKey: lic.licenseKey,
+                            expiresAtMs: lic.expiresAtMs,
+                            resultDesc: q.desc,
+                            sandbox: false,
+                        });
+                    } else if (q.state === "failed") {
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'failed', result_desc = ? WHERE id = ?"
+                        )
+                            .bind(q.desc, session.id)
+                            .run();
+                        return json({ sessionId: session.id, status: "failed", resultDesc: q.desc });
+                    }
+                } else if (session.gateway === "payhero" && hasPayHero(env) && session.external_ref) {
+                    const q = await queryPayHeroStk(env, session.external_ref);
+                    if (q.state === "confirmed") {
+                        const lic = await mintAnonymousLicense(env.DB, env, plan, false);
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'confirmed', result_desc = ?, issued_key = ? WHERE id = ?"
+                        )
+                            .bind(q.desc, lic.licenseKey, session.id)
+                            .run();
+                        return json({
+                            sessionId: session.id,
+                            status: "confirmed",
+                            tier: lic.tier,
+                            planName: plan.name,
+                            licenseKey: lic.licenseKey,
+                            expiresAtMs: lic.expiresAtMs,
+                            resultDesc: q.desc,
+                            sandbox: false,
+                        });
+                    } else if (q.state === "failed") {
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'failed', result_desc = ? WHERE id = ?"
+                        )
+                            .bind(q.desc, session.id)
+                            .run();
+                        return json({ sessionId: session.id, status: "failed", resultDesc: q.desc });
+                    }
+                } else if (session.gateway === "sandbox" && Date.now() - Number(session.created_at) >= 1800) {
+                    const lic = await mintAnonymousLicense(env.DB, env, plan, true);
+                    await env.DB.prepare(
+                        "UPDATE stk_sessions SET status = 'confirmed', result_desc = 'Sandbox STK PIN confirmed', issued_key = ? WHERE id = ?"
+                    )
+                        .bind(lic.licenseKey, session.id)
+                        .run();
+                    return json({
+                        sessionId: session.id,
+                        status: "confirmed",
+                        tier: lic.tier,
+                        planName: plan.name,
+                        licenseKey: lic.licenseKey,
+                        expiresAtMs: lic.expiresAtMs,
+                        resultDesc: "Sandbox STK PIN confirmed",
+                        sandbox: true,
+                    });
+                }
+            }
+
+            if (session.status === "confirmed" && session.issued_key) {
+                const plan = PLANS[session.plan_id as TierId] || PLANS.pro;
+                const tokenHash = await hashLicenseKey(env, session.issued_key);
+                const licRow = (await env.DB.prepare(
+                    "SELECT expires_at, sandbox FROM anonymous_licenses WHERE token_hash = ?"
+                )
+                    .bind(tokenHash)
+                    .first()) as any;
+                const keyToDeliver = String(session.issued_key);
+                // Clear issued_key from transient stk_sessions once retrieved for forward privacy
+                await env.DB.prepare("UPDATE stk_sessions SET issued_key = '' WHERE id = ?")
+                    .bind(session.id)
+                    .run();
+                return json({
+                    sessionId: session.id,
+                    status: "confirmed",
+                    tier: plan.id,
+                    planName: plan.name,
+                    licenseKey: keyToDeliver,
+                    expiresAtMs: Number(licRow?.expires_at || PRO_FOREVER_EXPIRY_MS),
+                    resultDesc: session.result_desc || "Confirmed",
+                    sandbox: Boolean(licRow?.sandbox),
+                });
+            }
+
+            return json({
+                sessionId: session.id,
+                status: session.status,
+                resultDesc: session.result_desc || "Awaiting M-Pesa PIN confirmation...",
+            });
         }
 
-        let activePass: Record<string, unknown> | null = null;
-        let recentOrders: Record<string, unknown>[] = [];
-        if (recipientHash) {
-            activePass = await env.DB.prepare(
-                "SELECT recipient_hash, plan_id, pass_token, order_id, active, expires_at FROM pro_passes WHERE recipient_hash = ? AND active = 1 AND expires_at > ?"
-            )
-                .bind(recipientHash, Date.now())
-                .first();
-
-            const ordersRes = await env.DB.prepare(
-                "SELECT id, plan_id, method, amount_kes, amount_usd_cents, payer_phone, merchant_number, external_ref, status, mode, created_at FROM payment_orders WHERE recipient_hash = ? ORDER BY created_at DESC LIMIT 10"
-            )
-                .bind(recipientHash)
-                .all();
-            recentOrders = ordersRes.results as Record<string, unknown>[];
-        }
-
-        return jsonResponse({
-            merchantLocalNumber: MERCHANT_LOCAL_NUMBER,
-            merchantMsisdn: MERCHANT_MSISDN,
-            merchantDisplay: MERCHANT_DISPLAY,
-            fxKesPerUsd: FX_KES_PER_USD,
-            minDepositKes: 10,
-            minDepositUsd: 0.08,
-            darajaLive: hasDarajaConfig(env),
+        const gateway = hasPayHero(env) ? "payhero" : hasDaraja(env) ? "daraja" : "sandbox_ready";
+        return json({
+            stkConfigured: gateway !== "sandbox_ready",
+            gateway,
             plans: Object.values(PLANS),
-            activePass: activePass ?? null,
-            recentOrders,
         });
     } catch (err: any) {
-        return jsonResponse({ error: err?.message || "Payment status error" }, 500);
+        return json({ error: err?.message || "Payment gateway error" }, 500);
     }
 };
 
@@ -383,222 +486,226 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         const queryAction = url.searchParams.get("action");
         const body = (await request.json()) as any;
 
-        // Safaricom Daraja STK callback webhook
+        // 1. Daraja or PayHero callback webhook
         if (queryAction === "daraja_callback" || body?.Body?.stkCallback) {
             const cb = body?.Body?.stkCallback;
-            if (!cb?.CheckoutRequestID) {
-                return jsonResponse({ ResultCode: 0, ResultDesc: "Ignored invalid payload" });
-            }
-            const checkoutId = String(cb.CheckoutRequestID);
-            const order = (await env.DB.prepare(
-                "SELECT id, recipient_hash, plan_id FROM payment_orders WHERE checkout_request_id = ?"
+            if (!cb?.CheckoutRequestID) return json({ ResultCode: 0, ResultDesc: "Ignored" });
+            const session = (await env.DB.prepare(
+                "SELECT id, plan_id, status FROM stk_sessions WHERE checkout_request_id = ?"
             )
-                .bind(checkoutId)
-                .first()) as { id: string; recipient_hash: string; plan_id: string } | null;
+                .bind(String(cb.CheckoutRequestID))
+                .first()) as any;
 
-            if (order && cb.ResultCode === 0) {
-                const items: any[] = cb?.CallbackMetadata?.Item || [];
-                const receipt =
-                    items.find((i) => i.Name === "MpesaReceiptNumber")?.Value || checkoutId;
-                await env.DB.prepare(
-                    "UPDATE payment_orders SET status = 'confirmed', external_ref = ?, updated_at = strftime('%s', 'now') WHERE id = ?"
-                )
-                    .bind(String(receipt), order.id)
-                    .run();
-                const plan = PLANS[order.plan_id] || PLANS.test_pass;
-                await grantProPass(env.DB, order.recipient_hash, plan, order.id, env.ILING_PASS_SECRET);
-            } else if (order) {
-                await env.DB.prepare(
-                    "UPDATE payment_orders SET status = 'failed', updated_at = strftime('%s', 'now') WHERE id = ?"
-                )
-                    .bind(order.id)
-                    .run();
-            }
-            return jsonResponse({ ResultCode: 0, ResultDesc: "Accepted" });
-        }
-
-        const action = String(body?.action || "create_intent");
-        const recipientHash = String(body?.recipient_hash || "").trim();
-        if (!recipientHash || recipientHash.length < 8) {
-            return jsonResponse({ error: "Missing device recipient_hash identity" }, 400);
-        }
-
-        if (action === "create_intent") {
-            const method = String(body?.method || "mpesa_kenya");
-            if (!ALLOWED_METHODS.has(method)) {
-                return jsonResponse({ error: "Unsupported payment method" }, 400);
-            }
-            const customKes = body?.amount_kes !== undefined ? Number(body.amount_kes) : undefined;
-            if (customKes !== undefined && (!Number.isFinite(customKes) || customKes < 10)) {
-                return jsonResponse({ error: "Minimum deposit is 10 KES (0.08 USD)." }, 400);
-            }
-
-            const { plan, amountKes, amountUsdCents } = resolvePlanByAmount(
-                String(body?.plan_id || "test_pass"),
-                customKes
-            );
-
-            let normalizedPayerPhone: string | null = null;
-            if (method === "mpesa_kenya" || method === "airtel_kenya") {
-                const rawPhone = String(body?.phone || "");
-                normalizedPayerPhone = normalizeKenyaPhone(rawPhone);
-                if (!normalizedPayerPhone) {
-                    return jsonResponse(
-                        { error: "Enter a valid Kenya mobile number (e.g. 07XXXXXXXX or 2547XXXXXXXX)." },
-                        400
-                    );
+            if (session && session.status === "pending") {
+                if (Number(cb.ResultCode) === 0) {
+                    const plan = PLANS[session.plan_id as TierId] || PLANS.pro;
+                    const lic = await mintAnonymousLicense(env.DB, env, plan, false);
+                    await env.DB.prepare(
+                        "UPDATE stk_sessions SET status = 'confirmed', result_desc = ?, issued_key = ? WHERE id = ?"
+                    )
+                        .bind(String(cb.ResultDesc || "Payment confirmed"), lic.licenseKey, session.id)
+                        .run();
+                } else {
+                    await env.DB.prepare(
+                        "UPDATE stk_sessions SET status = 'failed', result_desc = ? WHERE id = ?"
+                    )
+                        .bind(String(cb.ResultDesc || "Payment cancelled"), session.id)
+                        .run();
                 }
             }
+            return json({ ResultCode: 0, ResultDesc: "Accepted" });
+        }
 
-            const orderId = "ILP-" + crypto.randomUUID().slice(0, 8).toUpperCase();
-            let mode = "direct_send_money";
-            let checkoutRequestId: string | null = null;
-            let instruction = `Send ${amountKes} KES directly via M-Pesa / Airtel Money to ${MERCHANT_LOCAL_NUMBER} (${MERCHANT_DISPLAY}), then enter your transaction code below to activate ${plan.label}.`;
+        if (queryAction === "payhero_callback" || body?.response?.ExternalReference) {
+            const resp = body?.response || body;
+            const extRef = String(resp.ExternalReference || resp.external_reference || "");
+            const statusStr = String(resp.Status || resp.status || "").toUpperCase();
+            if (extRef) {
+                const session = (await env.DB.prepare(
+                    "SELECT id, plan_id, status FROM stk_sessions WHERE id = ?"
+                )
+                    .bind(extRef)
+                    .first()) as any;
+                if (session && session.status === "pending") {
+                    if (statusStr === "SUCCESS" || Number(resp.ResultCode) === 0) {
+                        const plan = PLANS[session.plan_id as TierId] || PLANS.pro;
+                        const lic = await mintAnonymousLicense(env.DB, env, plan, false);
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'confirmed', result_desc = 'M-Pesa confirmed', issued_key = ? WHERE id = ?"
+                        )
+                            .bind(lic.licenseKey, session.id)
+                            .run();
+                    } else if (statusStr === "FAILED") {
+                        await env.DB.prepare(
+                            "UPDATE stk_sessions SET status = 'failed', result_desc = 'M-Pesa payment failed' WHERE id = ?"
+                        )
+                            .bind(session.id)
+                            .run();
+                    }
+                }
+            }
+            return json({ ok: true });
+        }
 
-            if (method === "mpesa_kenya" && hasDarajaConfig(env) && normalizedPayerPhone) {
-                const stk = await initiateDarajaStkPush(
+        const action = String(body?.action || "initiate_stk");
+
+        // 2. Initiate M-Pesa STK Push (Pro = KES 200 once, Max = KES 800/yr)
+        if (action === "initiate_stk") {
+            const planId = String(body?.plan_id || "pro") as TierId;
+            const plan = PLANS[planId];
+            if (!plan) return json({ error: "Select Pro (KES 200) or Max (KES 800/yr)." }, 400);
+
+            const msisdn = normalizeKenyaMsisdn(String(body?.phone || ""));
+            if (!msisdn) {
+                return json({ error: "Enter your M-Pesa number (07XXXXXXXX or 2547XXXXXXXX)." }, 400);
+            }
+
+            // Prune stale sessions (> 2h) cleanly
+            await env.DB.prepare("DELETE FROM stk_sessions WHERE created_at < ?")
+                .bind(Date.now() - 2 * 3600_000)
+                .run();
+
+            const sessionId = "STK" + crypto.randomUUID().replace(/-/g, "").slice(0, 9).toUpperCase();
+
+            if (hasPayHero(env)) {
+                const ph = await initiatePayHeroStk(
+                    env,
+                    `${url.origin}/api/payments?action=payhero_callback`,
+                    msisdn,
+                    plan.kesAmount,
+                    sessionId
+                );
+                await env.DB.prepare(
+                    "INSERT INTO stk_sessions (id, plan_id, gateway, external_ref, status, result_desc, created_at) VALUES (?, ?, 'payhero', ?, 'pending', ?, ?)"
+                )
+                    .bind(sessionId, plan.id, ph.externalRef, ph.customerMessage, Date.now())
+                    .run();
+                return json({
+                    success: true,
+                    sessionId,
+                    gateway: "payhero",
+                    status: "pending",
+                    message: ph.customerMessage,
+                });
+            }
+
+            if (hasDaraja(env)) {
+                const dk = await initiateDarajaStk(
                     env,
                     `${url.origin}/api/payments?action=daraja_callback`,
-                    normalizedPayerPhone,
-                    amountKes,
-                    orderId
+                    msisdn,
+                    plan.kesAmount,
+                    sessionId,
+                    plan.name
                 );
-                if (stk.ok && stk.checkoutRequestId) {
-                    mode = "daraja_stk";
-                    checkoutRequestId = stk.checkoutRequestId;
-                    instruction = stk.customerMessage || "M-Pesa STK prompt sent to your phone.";
-                }
-            } else if (method === "card_global") {
-                instruction = `Complete ${amountKes} KES ($${(amountUsdCents / 100).toFixed(2)} USD) card authorization or send directly via M-Pesa Global to ${MERCHANT_DISPLAY}, then submit your authorization ref.`;
-            } else if (method === "paypal_global") {
-                instruction = `Send $${(amountUsdCents / 100).toFixed(2)} USD (~${amountKes} KES) via PayPal / Xoom to mobile ${MERCHANT_DISPLAY}, then paste your PayPal Transaction ID.`;
-            } else if (method === "crypto_usdt") {
-                instruction = `Transfer $${(amountUsdCents / 100).toFixed(2)} USDT equiv (${amountKes} KES) or P2P KES to ${MERCHANT_LOCAL_NUMBER}, then paste your TxID hash.`;
-            }
-
-            await env.DB.prepare(
-                `INSERT INTO payment_orders (id, recipient_hash, plan_id, method, amount_kes, amount_usd_cents, payer_phone, merchant_number, checkout_request_id, status, mode)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-            )
-                .bind(
-                    orderId,
-                    recipientHash,
-                    plan.id,
-                    method,
-                    amountKes,
-                    amountUsdCents,
-                    normalizedPayerPhone,
-                    MERCHANT_MSISDN,
-                    checkoutRequestId,
-                    mode
+                await env.DB.prepare(
+                    "INSERT INTO stk_sessions (id, plan_id, gateway, checkout_request_id, status, result_desc, created_at) VALUES (?, ?, 'daraja', ?, 'pending', ?, ?)"
                 )
-                .run();
-
-            return jsonResponse({
-                success: true,
-                orderId,
-                mode,
-                status: "pending",
-                planId: plan.id,
-                planLabel: plan.label,
-                amountKes,
-                amountUsd: Number((amountUsdCents / 100).toFixed(2)),
-                merchantLocalNumber: MERCHANT_LOCAL_NUMBER,
-                merchantMsisdn: MERCHANT_MSISDN,
-                merchantDisplay: MERCHANT_DISPLAY,
-                checkoutRequestId,
-                instruction,
-            });
-        }
-
-        if (action === "confirm_reference") {
-            const orderId = String(body?.order_id || "").trim();
-            const rawProof = String(body?.reference || "");
-            const order = (await env.DB.prepare(
-                "SELECT id, recipient_hash, plan_id, method, amount_kes, status FROM payment_orders WHERE id = ? AND recipient_hash = ?"
-            )
-                .bind(orderId, recipientHash)
-                .first()) as {
-                id: string;
-                recipient_hash: string;
-                plan_id: string;
-                method: string;
-                amount_kes: number;
-                status: string;
-            } | null;
-
-            if (!order) {
-                return jsonResponse({ error: "Payment order not found for this device." }, 404);
+                    .bind(sessionId, plan.id, dk.checkoutRequestId, dk.customerMessage, Date.now())
+                    .run();
+                return json({
+                    success: true,
+                    sessionId,
+                    gateway: "daraja",
+                    status: "pending",
+                    message: dk.customerMessage,
+                });
             }
 
-            const parsed = parseTransactionRef(order.method, rawProof);
-            if (!parsed.ok || !parsed.ref) {
-                return jsonResponse({ error: parsed.error || "Invalid payment reference" }, 400);
-            }
-
-            // Reject duplicate reuse of the same transaction code across different confirmed orders
-            const dup = await env.DB.prepare(
-                "SELECT id FROM payment_orders WHERE external_ref = ? AND status = 'confirmed' AND id != ?"
-            )
-                .bind(parsed.ref, order.id)
-                .first();
-            if (dup) {
-                return jsonResponse({ error: "Transaction reference has already been redeemed." }, 409);
-            }
-
-            await env.DB.prepare(
-                "UPDATE payment_orders SET status = 'confirmed', external_ref = ?, updated_at = strftime('%s', 'now') WHERE id = ?"
-            )
-                .bind(parsed.ref, order.id)
-                .run();
-
-            const plan = PLANS[order.plan_id] || PLANS.test_pass;
-            const pass = await grantProPass(env.DB, recipientHash, plan, order.id, env.ILING_PASS_SECRET);
-
-            return jsonResponse({
-                success: true,
-                status: "confirmed",
-                orderId: order.id,
-                planId: plan.id,
-                planLabel: plan.label,
-                reference: parsed.ref,
-                passToken: pass.passToken,
-                expiresAtMs: pass.expiresAtMs,
-            });
-        }
-
-        if (action === "activate_sandbox") {
-            const plan = PLANS[String(body?.plan_id || "test_pass")] || PLANS.test_pass;
-            const orderId = "SANDBOX-" + crypto.randomUUID().slice(0, 6).toUpperCase();
-            await env.DB.prepare(
-                `INSERT INTO payment_orders (id, recipient_hash, plan_id, method, amount_kes, amount_usd_cents, payer_phone, merchant_number, external_ref, status, mode)
-                 VALUES (?, ?, ?, 'sandbox_qa', ?, ?, ?, ?, ?, 'sandbox_active', 'sandbox_qa')`
-            )
-                .bind(
-                    orderId,
-                    recipientHash,
-                    plan.id,
-                    plan.minKes,
-                    plan.defaultUsdCents,
-                    MERCHANT_MSISDN,
-                    MERCHANT_MSISDN,
-                    orderId
+            if (body?.sandbox_fallback === true) {
+                await env.DB.prepare(
+                    "INSERT INTO stk_sessions (id, plan_id, gateway, status, result_desc, created_at) VALUES (?, ?, 'sandbox', 'pending', 'Simulating STK PIN prompt...', ?)"
                 )
-                .run();
-            const pass = await grantProPass(env.DB, recipientHash, plan, orderId, env.ILING_PASS_SECRET);
-            return jsonResponse({
-                success: true,
-                sandbox: true,
-                orderId,
-                planId: plan.id,
-                planLabel: plan.label,
-                passToken: pass.passToken,
-                expiresAtMs: pass.expiresAtMs,
+                    .bind(sessionId, plan.id, Date.now())
+                    .run();
+                return json({
+                    success: true,
+                    sessionId,
+                    gateway: "sandbox",
+                    sandbox: true,
+                    status: "pending",
+                    message: "Sandbox STK preview sent. Completing prompt in ~2 seconds...",
+                });
+            }
+
+            return json(
+                {
+                    code: "GATEWAY_NOT_CONFIGURED",
+                    error: "M-Pesa STK gateway credentials (Daraja or PayHero) are not configured on Cloudflare Pages yet.",
+                },
+                503
+            );
+        }
+
+        // 3. Privacy-preserving zero-identity license verification (for login/restore)
+        if (action === "verify_license") {
+            const rawKey = String(body?.license_key || "").trim();
+            if (rawKey.length < 12) {
+                return json({ error: "Enter a valid iLing license key (ILNG-...)." }, 400);
+            }
+            const tokenHash = await hashLicenseKey(env, rawKey);
+            const row = (await env.DB.prepare(
+                "SELECT tier, status, sandbox, expires_at FROM anonymous_licenses WHERE token_hash = ?"
+            )
+                .bind(tokenHash)
+                .first()) as any;
+
+            if (!row || row.status !== "active") {
+                return json({ error: "License key not found or revoked." }, 404);
+            }
+            const expiresAtMs = Number(row.expires_at);
+            if (expiresAtMs <= Date.now()) {
+                return json({ error: "License expired. Renew cleanly via M-Pesa STK." }, 403);
+            }
+            const tier = (row.tier === "max" ? "max" : "pro") as TierId;
+            return json({
+                valid: true,
+                tier,
+                planName: PLANS[tier].name,
+                expiresAtMs,
+                activeSupport: tier === "max",
+                sandbox: Boolean(row.sandbox),
             });
         }
 
-        return jsonResponse({ error: "Unknown action" }, 400);
+        // 4. Priority Active Support Ticket (gated strictly by anonymous Max license hash)
+        if (action === "submit_support") {
+            const rawKey = String(body?.license_key || "").trim();
+            const subject = String(body?.subject || "").trim().slice(0, 120);
+            const message = String(body?.message || "").trim().slice(0, 2000);
+            const preferredChannel = String(body?.channel || "telegram").slice(0, 24);
+            const contactHandle = String(body?.contact_handle || "").trim().slice(0, 80);
+
+            if (!subject || !message) {
+                return json({ error: "Subject and details are required." }, 400);
+            }
+            const tokenHash = await hashLicenseKey(env, rawKey);
+            const row = (await env.DB.prepare(
+                "SELECT tier, status, expires_at FROM anonymous_licenses WHERE token_hash = ?"
+            )
+                .bind(tokenHash)
+                .first()) as any;
+            if (!row || row.status !== "active" || row.tier !== "max" || Number(row.expires_at) <= Date.now()) {
+                return json({ error: "Active iLing Max license required for priority support." }, 403);
+            }
+
+            const ticketId = "SUP-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+            await env.DB.prepare(
+                "INSERT INTO support_tickets (id, license_hash, tier, preferred_channel, contact_handle, subject, message, status, created_at) VALUES (?, ?, 'max', ?, ?, ?, ?, 'open', ?)"
+            )
+                .bind(ticketId, tokenHash, preferredChannel, contactHandle, subject, message, Date.now())
+                .run();
+
+            return json({
+                success: true,
+                ticketId,
+                status: "open",
+                message: "Priority ticket logged for active Max support.",
+            });
+        }
+
+        return json({ error: "Unknown payment action" }, 400);
     } catch (err: any) {
-        return jsonResponse({ error: err?.message || "Payment operation failed" }, 500);
+        return json({ error: err?.message || "Payment error" }, 500);
     }
 };

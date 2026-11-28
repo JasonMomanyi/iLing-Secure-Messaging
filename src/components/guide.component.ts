@@ -1,11 +1,12 @@
 import { Component, inject, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { StoreService } from '../services/store.service';
+import { CommunityIconsComponent } from './community-icons.component';
 
 @Component({
   selector: 'app-guide',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, CommunityIconsComponent],
   template: `
     <div class="fixed inset-0 z-[100] bg-dark-bg/95 backdrop-blur-md flex items-center justify-center p-4 lg:p-8 animate-fade-in">
       <div class="bg-dark-surface border border-ephemeral/30 rounded-2xl w-full max-w-4xl h-full max-h-[90vh] shadow-2xl overflow-hidden flex flex-col">
@@ -89,26 +90,21 @@ import { StoreService } from '../services/store.service';
                 </p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button (click)="openPro.emit()" class="px-4 py-2 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black rounded-lg whitespace-nowrap">
-                  iLing Pro (M-Pesa)
+                <button (click)="openPro.emit()" class="magic-shimmer-btn watermelon-spring px-4 py-2 bg-gradient-to-r from-[#FACC15] to-[#F59E0B] text-[#111827] text-xs font-black rounded-lg whitespace-nowrap">
+                  iLing Pro / Max
                 </button>
-                <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
-                   class="px-4 py-2 bg-state-success text-white text-xs font-bold rounded-lg whitespace-nowrap hover:opacity-90">
-                  Download App (Latest Release) ↗
+                <a [href]="store.premiumSvc.community.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+                   class="watermelon-spring px-4 py-2 bg-state-success text-white text-xs font-bold rounded-lg whitespace-nowrap hover:opacity-90">
+                  Android APK
                 </a>
               </div>
             </div>
-            <div class="pt-3 border-t border-dark-divider flex flex-wrap items-center gap-4 text-xs font-mono text-gray-400">
-              <span>Developer: <strong class="text-white">{{ store.premiumSvc.developer.name }}</strong></span>
-              <a [href]="store.premiumSvc.developer.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
-                {{ store.premiumSvc.developer.websiteDisplay }} ↗
-              </a>
-              <a [href]="store.premiumSvc.developer.discordProfileUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
-                Discord ({{ store.premiumSvc.developer.discordUserId }}) ↗
-              </a>
-              <a [href]="store.premiumSvc.developer.discordServerUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
-                Discord Server ↗
-              </a>
+            <div class="pt-3 border-t border-dark-divider flex flex-wrap items-center justify-between gap-3 text-xs text-gray-400">
+              <div class="flex items-center gap-2 font-mono">
+                <span>By <strong class="text-white">{{ store.premiumSvc.community.developerName }}</strong></span>
+                <span class="px-2 py-0.5 rounded bg-[#2AABEE]/15 text-[#2AABEE] text-[10px]">{{ store.telegramRefCode() }}</span>
+              </div>
+              <app-community-icons [telegramShareUrl]="telegramShareUrl()"></app-community-icons>
             </div>
           </section>
         </div>
@@ -132,6 +128,11 @@ export class GuideComponent {
   openTransport = output<void>();
   openPro = output<void>();
   copied = signal(false);
+
+  telegramShareUrl(): string {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';
+    return this.store.premiumSvc.buildTelegramShareUrl(shareUrl, this.store.telegramRefCode());
+  }
 
   async copyInvite() {
     const url = await this.store.getMyShareableUrl();

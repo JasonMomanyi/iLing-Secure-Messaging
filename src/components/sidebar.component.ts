@@ -5,11 +5,12 @@ import jsQR from 'jsqr';
 import { CryptoService } from '../services/crypto.service';
 import { StoreService } from '../services/store.service';
 import { TransportMode } from '../services/transport.service';
+import { CommunityIconsComponent } from './community-icons.component';
 
 @Component({
   selector: 'app-sidebar',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, CommunityIconsComponent],
   styles: [`
     .contact-item.active { background-color: rgba(var(--color-ephemeral-default), 0.14); color: #fff; }
     .contact-item:hover { background-color: #35373C; }
@@ -37,7 +38,9 @@ import { TransportMode } from '../services/transport.service';
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-1.5 min-w-0">
                   <h2 class="text-sm font-bold text-white truncate">{{ store.userProfile().name }}</h2>
-                  @if (store.premiumSvc.isPro()) {
+                  @if (store.premiumSvc.isMax()) {
+                    <span class="px-1.5 py-0.5 rounded bg-[#38BDF8]/20 text-[#38BDF8] text-[9px] font-black">MAX</span>
+                  } @else if (store.premiumSvc.isPro()) {
                     <span class="px-1.5 py-0.5 rounded bg-[#FACC15]/20 text-[#FACC15] text-[9px] font-black">PRO</span>
                   }
                 </div>
@@ -55,9 +58,9 @@ import { TransportMode } from '../services/transport.service';
             <button (click)="openGuide.emit()" class="flex items-center justify-center py-1.5 px-1.5 bg-dark-bg/60 hover:bg-dark-bg text-[10px] font-medium text-gray-200 rounded border border-dark-divider">
               Guide
             </button>
-            <button (click)="openPro.emit()" class="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded border text-[10px] font-bold"
-                    [ngClass]="store.premiumSvc.isPro() ? 'bg-[#FACC15]/15 border-[#FACC15]/40 text-[#FACC15]' : 'bg-[#23A559]/15 border-[#23A559]/40 text-[#34D399]'">
-              {{ store.premiumSvc.isPro() ? 'Pro ✓' : 'Pro ⚡' }}
+            <button (click)="openPro.emit()" class="magic-shimmer-btn watermelon-spring flex items-center justify-center gap-1 py-1.5 px-1.5 rounded border text-[10px] font-bold"
+                    [ngClass]="store.premiumSvc.isMax() ? 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#38BDF8]' : (store.premiumSvc.isPro() ? 'bg-[#FACC15]/15 border-[#FACC15]/40 text-[#FACC15]' : 'bg-[#23A559]/15 border-[#23A559]/40 text-[#34D399]')">
+              {{ store.premiumSvc.isMax() ? 'MAX 👑' : (store.premiumSvc.isPro() ? 'Pro ✓' : 'Pro ⚡') }}
             </button>
           </div>
         </div>
@@ -65,12 +68,34 @@ import { TransportMode } from '../services/transport.service';
 
       <!-- New Chat / New Group -->
       <div class="px-3 pt-1 pb-2 grid grid-cols-2 gap-2">
-        <button (click)="openAddContact('manual')" class="flex items-center justify-center gap-2 bg-ephemeral/15 hover:bg-ephemeral/25 border border-ephemeral/35 text-ephemeral-light p-2 rounded-lg text-xs font-bold uppercase">
+        <button (click)="openAddContact('manual')" class="watermelon-spring flex items-center justify-center gap-2 bg-ephemeral/15 hover:bg-ephemeral/25 border border-ephemeral/35 text-ephemeral-light p-2 rounded-lg text-xs font-bold uppercase">
           + Pair Device
         </button>
-        <button (click)="openCreateServer()" class="flex items-center justify-center gap-2 bg-dark-surface hover:bg-dark-input border border-dark-divider text-gray-200 p-2 rounded-lg text-xs font-bold uppercase">
+        <button (click)="openCreateServer()" class="watermelon-spring flex items-center justify-center gap-2 bg-dark-surface hover:bg-dark-input border border-dark-divider text-gray-200 p-2 rounded-lg text-xs font-bold uppercase">
           + New Group
         </button>
+      </div>
+
+      <!-- Telegram Search + Folder Tabs -->
+      <div class="px-3 pb-2 space-y-2">
+        <div class="relative">
+          <input [ngModel]="store.searchQuery()" (ngModelChange)="store.searchQuery.set($event)"
+                 placeholder="Search chats, hashes, messages..."
+                 class="w-full bg-dark-bg border border-dark-input focus:border-[#2AABEE] rounded-lg pl-8 pr-7 py-1.5 text-xs text-gray-200 placeholder-gray-500 outline-none">
+          <svg class="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/></svg>
+          @if (store.searchQuery()) {
+            <button (click)="store.searchQuery.set('')" class="absolute right-2 top-1.5 text-xs text-gray-500 hover:text-white">✕</button>
+          }
+        </div>
+        <div class="grid grid-cols-4 gap-1 bg-dark-bg p-1 rounded-lg border border-dark-divider">
+          @for (f of folderTabs; track f.id) {
+            <button (click)="selectFolder(f.id)"
+                    class="py-1 rounded text-[10px] font-bold transition-colors"
+                    [ngClass]="store.activeFolder() === f.id ? 'bg-[#2AABEE]/20 text-[#38BDF8]' : 'text-gray-400 hover:text-gray-200'">
+              {{ f.label }}
+            </button>
+          }
+        </div>
       </div>
 
       @if (store.connectionStatus() !== 'online') {
@@ -81,66 +106,95 @@ import { TransportMode } from '../services/transport.service';
 
       <!-- Scrollable List -->
       <div class="flex-1 overflow-y-auto px-2 space-y-0.5 custom-scroll pb-4">
-        <div class="mt-2 mb-1 px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-          Groups ({{ store.servers().length }})
-        </div>
-        @for (server of store.servers(); track server.id) {
-          <div (click)="store.selectServer(server.id)" class="contact-item flex items-center gap-3 p-2.5 rounded-lg cursor-pointer" [class.active]="store.activeServerId() === server.id">
-            <div class="w-9 h-9 rounded-xl bg-ephemeral flex items-center justify-center text-xs font-bold text-white flex-shrink-0">{{ server.initials }}</div>
-            <div class="flex-1 min-w-0">
-              <div class="flex justify-between items-center">
-                <h3 class="text-sm font-bold text-white truncate"># {{ server.name }}</h3>
-                <span class="text-[10px] text-gray-500">{{ formatTime(server.lastMessageTime) }}</span>
-              </div>
-              <p class="text-xs text-gray-400 truncate">{{ server.lastMessage || 'Burn policy active' }}</p>
+        @if (store.activeFolder() === 'vault') {
+          @if (!store.premiumSvc.isMax()) {
+            <div class="mx-2 mt-2 p-4 rounded-xl bg-dark-surface border border-[#38BDF8]/30 text-center space-y-2">
+              <div class="text-xs font-bold text-white">Secret Vault Folder (Max)</div>
+              <p class="text-[11px] text-gray-400">Hide sensitive chats in a PIN-protected Telegram folder with iLing Max.</p>
+              <button (click)="openPro.emit()" class="magic-shimmer-btn px-3 py-1.5 rounded-lg bg-[#38BDF8] text-[#0B1120] text-xs font-black">Unlock iLing Max</button>
             </div>
-          </div>
+          } @else if (vaultRequiresPin()) {
+            <div class="mx-2 mt-2 p-4 rounded-xl bg-dark-surface border border-[#38BDF8]/30 space-y-2">
+              <div class="text-xs font-bold text-[#38BDF8]">Enter Vault PIN</div>
+              <div class="flex gap-2">
+                <input [(ngModel)]="vaultPinEntry" type="password" placeholder="PIN" (keydown.enter)="unlockVault()"
+                       class="flex-1 bg-dark-bg border border-dark-input rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                <button (click)="unlockVault()" class="px-3 py-1.5 rounded-lg bg-[#2AABEE] text-white text-xs font-bold">Unlock</button>
+              </div>
+              @if (vaultPinError()) {
+                <p class="text-[11px] text-state-danger">{{ vaultPinError() }}</p>
+              }
+            </div>
+          } @else if (visibleContacts().length === 0) {
+            <div class="mx-2 mt-2 p-4 rounded-xl bg-dark-surface/60 border border-dashed border-dark-input text-center text-xs text-gray-400">
+              No chats in Vault yet. Open any chat and tap "Vault" in the header.
+            </div>
+          }
         }
 
-        <div class="mt-4 mb-1 px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-          Paired Contacts ({{ store.contacts().length }})
-        </div>
-        @if (store.contacts().length === 0) {
-          <div (click)="openAddContact('mycode')" class="mx-2 p-3 rounded-lg bg-dark-surface/60 border border-dashed border-dark-input cursor-pointer hover:border-ephemeral/50">
-            <p class="text-xs font-semibold text-gray-200">No devices paired yet</p>
-            <p class="text-[11px] text-gray-400 mt-1">Click here to share your QR / invite link or scan another device.</p>
+        @if (store.activeFolder() === 'all' || store.activeFolder() === 'groups') {
+          <div class="mt-2 mb-1 px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+            Groups ({{ visibleServers().length }})
           </div>
-        }
-        @for (contact of store.contacts(); track contact.id) {
-          <div (click)="store.selectContact(contact.id)" class="contact-item flex items-center gap-3 p-2.5 rounded-lg cursor-pointer" [class.active]="store.activeContactId() === contact.id">
-            <div class="w-9 h-9 rounded-full bg-dark-surface flex items-center justify-center text-xs font-bold text-gray-200 flex-shrink-0">{{ contact.avatarInitials }}</div>
-            <div class="flex-1 min-w-0">
-              <div class="flex justify-between items-center">
-                <span class="text-sm font-bold text-white truncate flex items-center gap-1">
-                  {{ contact.name }}
-                  @if (contact.verified) {
-                    <span class="text-state-success text-xs" title="Verified Safety Number">✓</span>
-                  }
-                </span>
-                <span class="text-[10px] text-gray-500">{{ formatTime(contact.lastMessageTime) }}</span>
+          @for (server of visibleServers(); track server.id) {
+            <div (click)="store.selectServer(server.id)" class="contact-item flex items-center gap-3 p-2.5 rounded-lg cursor-pointer" [class.active]="store.activeServerId() === server.id">
+              <div class="w-9 h-9 rounded-xl bg-ephemeral flex items-center justify-center text-xs font-bold text-white flex-shrink-0">{{ server.initials }}</div>
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between items-center">
+                  <h3 class="text-sm font-bold text-white truncate"># {{ server.name }}</h3>
+                  <span class="text-[10px] text-gray-500">{{ formatTime(server.lastMessageTime) }}</span>
+                </div>
+                <p class="text-xs text-gray-400 truncate">{{ server.lastMessage || 'Burn policy active' }}</p>
               </div>
-              <p class="text-xs text-gray-400 truncate">{{ contact.lastMessage || contact.publicKeyFingerprint }}</p>
             </div>
+          }
+        }
+
+        @if (store.activeFolder() !== 'groups' && !vaultRequiresPin() && !(store.activeFolder() === 'vault' && !store.premiumSvc.isMax())) {
+          <div class="mt-4 mb-1 px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+            {{ store.activeFolder() === 'vault' ? 'Vault Chats' : 'Direct Chats' }} ({{ visibleContacts().length }})
           </div>
+          @if (store.contacts().length === 0) {
+            <div (click)="openAddContact('mycode')" class="mx-2 p-3 rounded-lg bg-dark-surface/60 border border-dashed border-dark-input cursor-pointer hover:border-ephemeral/50">
+              <p class="text-xs font-semibold text-gray-200">No devices paired yet</p>
+              <p class="text-[11px] text-gray-400 mt-1">Click here to share your QR / invite link or scan another device.</p>
+            </div>
+          }
+          @for (contact of visibleContacts(); track contact.id) {
+            <div (click)="store.selectContact(contact.id)" class="contact-item flex items-center gap-3 p-2.5 rounded-lg cursor-pointer" [class.active]="store.activeContactId() === contact.id">
+              <div class="w-9 h-9 rounded-full bg-dark-surface flex items-center justify-center text-xs font-bold text-gray-200 flex-shrink-0">{{ contact.avatarInitials }}</div>
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between items-center">
+                  <span class="text-sm font-bold text-white truncate flex items-center gap-1">
+                    {{ contact.name }}
+                    @if (contact.verified) {
+                      <span class="text-state-success text-xs" title="Verified Safety Number">✓</span>
+                    }
+                    @if (contact.isSecretVault) {
+                      <span class="text-[10px]" title="Secret Vault">🔒</span>
+                    }
+                  </span>
+                  <span class="text-[10px] text-gray-500">{{ formatTime(contact.lastMessageTime) }}</span>
+                </div>
+                <p class="text-xs text-gray-400 truncate">{{ contact.lastMessage || contact.publicKeyFingerprint }}</p>
+              </div>
+            </div>
+          }
         }
       </div>
 
-      <!-- Embedded Download Android App + Developer Bar -->
+      <!-- Bottom App Download + Custom Community Icons -->
       <div class="p-2.5 border-t border-dark-divider bg-dark-sidebar space-y-2">
-        <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
-           class="w-full py-2 px-3 rounded-lg bg-[#23A559]/15 hover:bg-[#23A559]/25 border border-[#23A559]/40 text-[#34D399] text-xs font-bold flex items-center justify-between transition-colors">
+        <a [href]="store.premiumSvc.community.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+           class="watermelon-spring w-full py-2 px-3 rounded-lg bg-[#23A559]/15 hover:bg-[#23A559]/25 border border-[#23A559]/40 text-[#34D399] text-xs font-bold flex items-center justify-between transition-colors">
           <span class="flex items-center gap-2">
             <img src="logo-dark.png" alt="iLing" class="w-4 h-4 object-contain">
-            <span>Download Android App</span>
+            <span>Android APK</span>
           </span>
-          <span class="text-[10px] font-mono">Latest APK ↗</span>
+          <span class="text-[10px] font-mono text-[#2AABEE]">{{ store.telegramRefCode() }}</span>
         </a>
-        <div class="flex items-center justify-between text-[10px] text-gray-500 font-mono px-0.5">
-          <a [href]="store.premiumSvc.developer.websiteUrl" target="_blank" rel="noopener noreferrer" class="hover:text-ephemeral-light">jasonmomanyi.co.ke</a>
-          <div class="flex items-center gap-2">
-            <a [href]="store.premiumSvc.developer.discordProfileUrl" target="_blank" rel="noopener noreferrer" class="hover:text-ephemeral-light">Discord DM</a>
-            <a [href]="store.premiumSvc.developer.discordServerUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">Server ↗</a>
-          </div>
+        <div class="flex justify-center">
+          <app-community-icons [telegramShareUrl]="telegramShareHref()" [showHoverLabel]="false"></app-community-icons>
         </div>
       </div>
 
@@ -216,6 +270,16 @@ import { TransportMode } from '../services/transport.service';
                     <button (click)="copyPairingUri()" class="py-2 bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 text-xs font-bold rounded-lg">
                       {{ copiedRaw() ? '✓ Copied URI!' : 'Copy iling:// URI' }}
                     </button>
+                  </div>
+                  <div class="w-full p-2.5 rounded-lg bg-[#2AABEE]/10 border border-[#2AABEE]/30 flex items-center justify-between gap-2">
+                    <div class="text-left min-w-0">
+                      <div class="text-[10px] uppercase font-bold text-[#38BDF8]">Telegram Ref Code</div>
+                      <div class="font-mono text-xs text-white truncate">{{ store.telegramRefCode() }}</div>
+                    </div>
+                    <a [href]="telegramShareHref()" target="_blank" rel="noopener noreferrer"
+                       class="watermelon-spring px-3 py-1.5 rounded-lg bg-[#2AABEE] text-white text-[11px] font-bold whitespace-nowrap">
+                      Send on Telegram
+                    </a>
                   </div>
                 </div>
               }
@@ -353,6 +417,59 @@ export class SidebarComponent implements OnDestroy {
   newServerBurnLimit = 3600000;
   selectedMemberIds = signal<Set<string>>(new Set());
   relayUrlDraft = this.store.transportSvc.getRelayDisplayUrl();
+  vaultPinEntry = '';
+  vaultPinError = signal('');
+
+  readonly folderTabs: { id: 'all' | 'direct' | 'groups' | 'vault'; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'direct', label: 'Direct' },
+    { id: 'groups', label: 'Groups' },
+    { id: 'vault', label: 'Vault' },
+  ];
+
+  visibleServers = computed(() => {
+    const q = this.store.searchQuery().trim().toLowerCase();
+    return this.store.servers().filter(
+      (s) => !q || s.name.toLowerCase().includes(q) || (s.lastMessage || '').toLowerCase().includes(q)
+    );
+  });
+
+  visibleContacts = computed(() => {
+    const q = this.store.searchQuery().trim().toLowerCase();
+    const folder = this.store.activeFolder();
+    return this.store.contacts().filter((c) => {
+      if (folder === 'vault' && !c.isSecretVault) return false;
+      if (folder !== 'vault' && c.isSecretVault) return false;
+      return !q || c.name.toLowerCase().includes(q) || c.publicKeyFingerprint.toLowerCase().includes(q) || (c.lastMessage || '').toLowerCase().includes(q);
+    });
+  });
+
+  telegramShareHref(): string {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';
+    return this.store.premiumSvc.buildTelegramShareUrl(shareUrl, this.store.telegramRefCode());
+  }
+
+  selectFolder(folder: 'all' | 'direct' | 'groups' | 'vault') {
+    this.store.activeFolder.set(folder);
+    this.vaultPinError.set('');
+  }
+
+  vaultRequiresPin(): boolean {
+    if (this.store.activeFolder() !== 'vault') return false;
+    const pin = localStorage.getItem('iling_vault_pin');
+    return Boolean(pin) && !this.store.vaultUnlocked();
+  }
+
+  unlockVault() {
+    const saved = localStorage.getItem('iling_vault_pin') || '';
+    if (this.vaultPinEntry.trim() === saved) {
+      this.store.vaultUnlocked.set(true);
+      this.vaultPinEntry = '';
+      this.vaultPinError.set('');
+    } else {
+      this.vaultPinError.set('Incorrect Vault PIN');
+    }
+  }
 
   private cameraStream: MediaStream | null = null;
   private scanTimer: number | null = null;

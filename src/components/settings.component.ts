@@ -2,11 +2,12 @@ import { Component, inject, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { StoreService, ThemeSettings } from '../services/store.service';
+import { CommunityIconsComponent } from './community-icons.component';
 
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, CommunityIconsComponent],
   styles: [`:host { display: block; height: 100%; overflow: hidden; }`],
   template: `
     <div class="h-full bg-dark-bg text-gray-200 overflow-y-auto">
@@ -18,28 +19,33 @@ import { StoreService, ThemeSettings } from '../services/store.service';
       </header>
 
       <div class="p-6 max-w-2xl mx-auto space-y-8 pb-24">
-        <!-- iLing Pro & M-Pesa Wallet -->
+        <!-- iLing Pro & Max Subscription -->
         <section class="space-y-3">
-          <h3 class="text-[#38BDF8] font-semibold uppercase tracking-wider text-xs">iLing Pro &amp; Mobile Money Wallet</h3>
-          <div class="rounded-xl p-5 border border-[#0FA3E2]/40 bg-gradient-to-br from-[#0FA3E2]/15 via-dark-surface to-dark-bg space-y-3">
+          <h3 class="text-[#38BDF8] font-semibold uppercase tracking-wider text-xs">iLing Pro &amp; Max Membership</h3>
+          <div class="magic-border-beam rounded-xl p-5 bg-gradient-to-br from-[#0FA3E2]/15 via-dark-surface to-dark-bg space-y-3">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div class="flex items-center gap-2">
                   <span class="text-base font-bold text-white">
-                    {{ store.premiumSvc.isPro() ? store.premiumSvc.entitlement().planLabel : 'Upgrade to iLing Pro' }}
+                    {{ store.premiumSvc.isMax() ? 'iLing Max Active' : (store.premiumSvc.isPro() ? 'iLing Pro Active' : 'Upgrade Privacy Suite') }}
                   </span>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded"
-                        [ngClass]="store.premiumSvc.isPro() ? 'bg-[#23A559]/20 text-[#34D399]' : 'bg-[#FACC15]/20 text-[#FACC15]'">
-                    {{ store.premiumSvc.isPro() ? 'ACTIVE' : 'FROM 10 KES ($0.08)' }}
+                        [ngClass]="store.premiumSvc.isMax() ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : (store.premiumSvc.isPro() ? 'bg-[#23A559]/20 text-[#34D399]' : 'bg-[#FACC15]/20 text-[#FACC15]')">
+                    {{ store.premiumSvc.isMax() ? 'MAX • SUPPORT' : (store.premiumSvc.isPro() ? 'PRO • LIFETIME' : 'PRO KES 200 • MAX KES 800/YR') }}
                   </span>
                 </div>
                 <p class="text-xs text-gray-300 mt-1">
-                  Unlock 1.2s priority relay sync, 5s/10s Stealth Burn timers, 30-day Vault &amp; verified Pro crown.
-                  Direct M-Pesa test transfers route to <strong class="text-white font-mono">0794463828</strong> (+254 794 463 828).
+                  Instant M-Pesa STK Push checkout, zero-PII anonymous license keys across devices, 256B traffic-padding, Secret Vault, and Max Priority Support.
                 </p>
+                @if (store.premiumSvc.license().licenseKey) {
+                  <div class="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded bg-dark-bg border border-dark-input font-mono text-[11px] text-[#34D399]">
+                    <span>{{ store.premiumSvc.license().licenseKey }}</span>
+                    <button (click)="copyLicenseKey()" class="text-gray-400 hover:text-white">Copy</button>
+                  </div>
+                }
               </div>
-              <button (click)="openPro.emit()" class="px-4 py-2.5 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black rounded-xl whitespace-nowrap">
-                {{ store.premiumSvc.isPro() ? 'Manage Pass & Funds' : 'Pay with M-Pesa / Card' }}
+              <button (click)="openPro.emit()" class="magic-shimmer-btn watermelon-spring px-4 py-2.5 bg-gradient-to-r from-[#FACC15] to-[#F59E0B] text-[#111827] text-xs font-black rounded-xl whitespace-nowrap">
+                {{ store.premiumSvc.isPro() ? 'License &amp; Support' : 'Pay with M-Pesa STK' }}
               </button>
             </div>
           </div>
@@ -148,39 +154,83 @@ import { StoreService, ThemeSettings } from '../services/store.service';
                 }
               </select>
             </div>
+
+            <div class="p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-sm flex items-center gap-2">
+                  <span>One-Tap Decoy Vault Lock</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#FACC15]/15 text-[#FACC15] font-bold">PRO</span>
+                </div>
+                <div class="text-xs text-gray-400">Instantly hide all chats behind a clean Focus Scratchpad screen</div>
+              </div>
+              <button (click)="activateDecoy()" class="watermelon-spring px-3 py-1.5 rounded-lg bg-dark-bg border border-dark-input hover:border-[#FACC15] text-xs font-bold text-white">
+                {{ store.premiumSvc.isPro() ? 'Lock Screen' : 'Unlock Pro' }}
+              </button>
+            </div>
+
+            <div class="p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-sm flex items-center gap-2">
+                  <span>256B Fixed-Block Padding</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#23A559]/15 text-[#34D399] font-bold">{{ store.premiumSvc.isPro() ? 'ACTIVE' : 'PRO' }}</span>
+                </div>
+                <div class="text-xs text-gray-400">Masks exact ciphertext payload length from packet sniffers</div>
+              </div>
+              <span class="text-xs font-mono text-gray-400">{{ store.premiumSvc.isPro() ? '256B padded' : 'Standard' }}</span>
+            </div>
+
+            <div class="p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-sm flex items-center gap-2">
+                  <span>Forward-Secrecy Key Rotation</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] font-bold">MAX</span>
+                </div>
+                <div class="text-xs text-gray-400">Generate fresh X25519 + Ed25519 session identity keys</div>
+              </div>
+              <button (click)="rotateKeys()" class="watermelon-spring px-3 py-1.5 rounded-lg bg-dark-bg border border-dark-input hover:border-[#38BDF8] text-xs font-bold text-[#38BDF8]">
+                {{ store.premiumSvc.isMax() ? (keyRotated() ? 'Rotated ✓' : 'Rotate Keys') : 'Unlock Max' }}
+              </button>
+            </div>
+
+            <div class="p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <div class="font-medium text-sm flex items-center gap-2">
+                  <span>Secret Vault PIN &amp; Failover Relay</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] font-bold">MAX</span>
+                </div>
+                <span class="text-[10px] font-mono text-gray-400">{{ store.premiumSvc.isMax() ? 'Unlocked' : 'Max Tier' }}</span>
+              </div>
+              <div class="grid sm:grid-cols-2 gap-2">
+                <div class="flex gap-1.5">
+                  <input [(ngModel)]="vaultPinDraft" type="password" placeholder="Optional Vault PIN" class="flex-1 bg-dark-bg border border-dark-input rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                  <button (click)="saveVaultPin()" class="px-3 py-1.5 rounded-lg bg-ephemeral text-white text-xs font-bold">Save PIN</button>
+                </div>
+                <div class="flex gap-1.5">
+                  <input [(ngModel)]="backupRelayDraft" placeholder="Backup https://relay..." class="flex-1 bg-dark-bg border border-dark-input rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                  <button (click)="saveBackupRelay()" class="px-3 py-1.5 rounded-lg bg-dark-bg border border-dark-input text-gray-200 text-xs font-bold">Failover</button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        <!-- Developer Details & App Download -->
+        <!-- Developer & Community Icons -->
         <section class="space-y-3">
-          <h3 class="text-ephemeral font-semibold uppercase tracking-wider text-xs">Developer &amp; App Releases</h3>
+          <h3 class="text-ephemeral font-semibold uppercase tracking-wider text-xs">Community &amp; Releases</h3>
           <div class="bg-dark-surface rounded-xl p-5 border border-dark-input space-y-3">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div class="text-sm font-bold text-white">{{ store.premiumSvc.developer.name }}</div>
-                <div class="text-xs text-gray-400">Creator of iLing Secure Messaging</div>
+                <div class="text-sm font-bold text-white">{{ store.premiumSvc.community.developerName }}</div>
+                <div class="text-xs text-gray-400">Ref: <span class="font-mono text-[#2AABEE]">{{ store.telegramRefCode() }}</span></div>
               </div>
-              <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
-                 class="px-3.5 py-2 rounded-lg bg-[#23A559] hover:opacity-90 text-white text-xs font-bold">
-                Download Android APK ↗
+              <a [href]="store.premiumSvc.community.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+                 class="watermelon-spring px-3.5 py-2 rounded-lg bg-[#23A559] hover:opacity-90 text-white text-xs font-bold">
+                Download Android APK
               </a>
             </div>
-            <div class="grid sm:grid-cols-3 gap-2 pt-2 border-t border-dark-divider text-xs">
-              <a [href]="store.premiumSvc.developer.websiteUrl" target="_blank" rel="noopener noreferrer"
-                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
-                <div class="text-[10px] text-gray-500 uppercase font-bold">Website</div>
-                <div class="font-mono text-ephemeral-light truncate">{{ store.premiumSvc.developer.websiteDisplay }}</div>
-              </a>
-              <a [href]="store.premiumSvc.developer.discordProfileUrl" target="_blank" rel="noopener noreferrer"
-                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
-                <div class="text-[10px] text-gray-500 uppercase font-bold">Discord Profile</div>
-                <div class="font-mono text-ephemeral-light truncate">ID: {{ store.premiumSvc.developer.discordUserId }}</div>
-              </a>
-              <a [href]="store.premiumSvc.developer.discordServerUrl" target="_blank" rel="noopener noreferrer"
-                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
-                <div class="text-[10px] text-gray-500 uppercase font-bold">Discord Server</div>
-                <div class="font-mono text-ephemeral-light truncate">discord.gg/TaSkJfsf57</div>
-              </a>
+            <div class="pt-2 border-t border-dark-divider flex items-center justify-between gap-3 flex-wrap">
+              <span class="text-xs text-gray-400">Connect or share via Telegram</span>
+              <app-community-icons [telegramShareUrl]="telegramShareUrl()"></app-community-icons>
             </div>
           </div>
         </section>
@@ -196,6 +246,59 @@ export class SettingsComponent {
   backupPassphrase = '';
   backupBlob = '';
   backupStatus = signal('');
+  vaultPinDraft = localStorage.getItem('iling_vault_pin') || '';
+  backupRelayDraft = this.store.transportSvc.getBackupRelayUrl();
+  keyRotated = signal(false);
+
+  telegramShareUrl(): string {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';
+    return this.store.premiumSvc.buildTelegramShareUrl(shareUrl, this.store.telegramRefCode());
+  }
+
+  copyLicenseKey() {
+    const key = this.store.premiumSvc.license().licenseKey;
+    if (key) navigator.clipboard.writeText(key);
+  }
+
+  activateDecoy() {
+    if (!this.store.premiumSvc.isPro()) {
+      this.openPro.emit();
+      return;
+    }
+    this.store.decoyLockActive.set(true);
+    this.close.emit();
+  }
+
+  async rotateKeys() {
+    if (!this.store.premiumSvc.isMax()) {
+      this.openPro.emit();
+      return;
+    }
+    await this.store.rotateSessionIdentity();
+    this.keyRotated.set(true);
+    setTimeout(() => this.keyRotated.set(false), 2500);
+  }
+
+  saveVaultPin() {
+    if (!this.store.premiumSvc.isMax()) {
+      this.openPro.emit();
+      return;
+    }
+    const clean = this.vaultPinDraft.trim();
+    if (clean) localStorage.setItem('iling_vault_pin', clean);
+    else localStorage.removeItem('iling_vault_pin');
+    this.store.vaultUnlocked.set(!clean);
+    this.backupStatus.set(clean ? 'Vault PIN saved.' : 'Vault PIN cleared.');
+  }
+
+  saveBackupRelay() {
+    if (!this.store.premiumSvc.isMax()) {
+      this.openPro.emit();
+      return;
+    }
+    this.store.transportSvc.setBackupRelayUrl(this.backupRelayDraft);
+    this.backupStatus.set(this.backupRelayDraft.trim() ? 'Failover relay saved.' : 'Failover relay cleared.');
+  }
 
   readonly colorOptions: ThemeSettings['primaryColor'][] = ['purple', 'blue', 'emerald', 'rose', 'amber'];
   readonly decorationOptions: { id: ThemeSettings['decoration']; emoji: string; label: string }[] = [

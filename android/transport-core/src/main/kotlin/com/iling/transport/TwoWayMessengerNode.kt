@@ -49,6 +49,7 @@ class TwoWayMessengerNode(
         data class ReadAckReceived(val targetMessageId: String, val from: PeerIdentity) : NodeEvent
         data class BurnNoticeReceived(val targetMessageId: String, val from: PeerIdentity) : NodeEvent
         data class ScreenshotAlertReceived(val groupId: String, val detail: String, val from: PeerIdentity) : NodeEvent
+        data class ReactionReceived(val targetMessageId: String, val emoji: String, val from: PeerIdentity) : NodeEvent
     }
 
     private val outbox = OutboxQueue(1_000L, 30_000L)
@@ -166,6 +167,7 @@ class TwoWayMessengerNode(
                     MessageKind.READ_ACK -> NodeEvent.ReadAckReceived(p.targetMessageId, opened.sender)
                     MessageKind.BURN_NOTIFY -> NodeEvent.BurnNoticeReceived(p.targetMessageId, opened.sender)
                     MessageKind.SCREENSHOT_ALERT -> NodeEvent.ScreenshotAlertReceived(p.groupId, p.body, opened.sender)
+                    MessageKind.REACTION -> NodeEvent.ReactionReceived(p.targetMessageId, p.body, opened.sender)
                     MessageKind.HANDSHAKE_HELLO -> null
                 }
                 transport.deleteFromRelay(env.id)

@@ -2,7 +2,97 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom globals if needed */
 body {
-    @apply bg-dark-bg text-gray-100;
+  @apply bg-dark-bg text-gray-100;
+}
+
+@keyframes magic-shimmer {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(220%) skewX(-18deg); }
+}
+
+@keyframes magic-border-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes watermelon-pop {
+  0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+  70% { opacity: 1; transform: scale(1.015) translateY(-1px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes blur-fade-in {
+  0% { opacity: 0; filter: blur(6px); transform: translateY(6px); }
+  100% { opacity: 1; filter: blur(0px); transform: translateY(0); }
+}
+
+@keyframes spoiler-dust {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.magic-shimmer-btn {
+  position: relative;
+  overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.22, 1.35, 0.36, 1), box-shadow 200ms ease;
+}
+.magic-shimmer-btn:active {
+  transform: scale(0.96);
+}
+.magic-shimmer-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  animation: magic-shimmer 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.magic-border-beam {
+  position: relative;
+  isolation: isolate;
+}
+.magic-border-beam::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(from 0deg, transparent 55%, #38bdf8 75%, #2dd4bf 88%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.watermelon-spring {
+  animation: watermelon-pop 280ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.blur-fade-enter {
+  animation: blur-fade-in 260ms ease-out both;
+}
+
+.microlink-tile {
+  transition: transform 220ms cubic-bezier(0.22, 1.35, 0.36, 1), border-color 180ms ease, background-color 180ms ease;
+}
+.microlink-tile:hover {
+  transform: translateY(-2px) scale(1.03);
+}
+.microlink-tile:active {
+  transform: scale(0.96);
+}
+
+.tg-spoiler {
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.35), rgba(45, 212, 191, 0.45), rgba(148, 163, 184, 0.35));
+  background-size: 200% 100%;
+  animation: spoiler-dust 1.8s linear infinite;
+  color: transparent;
+  border-radius: 4px;
+  padding: 0 3px;
+  cursor: pointer;
+  user-select: none;
 }

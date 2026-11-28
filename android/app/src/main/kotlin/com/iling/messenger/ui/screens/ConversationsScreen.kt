@@ -1,5 +1,8 @@
 package com.iling.messenger.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,18 +27,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -47,16 +59,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iling.messenger.data.DeveloperInfo
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.db.ContactEntity
 import com.iling.messenger.data.db.GroupEntity
+import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.theme.IlingColors
 import com.iling.transport.TransportMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val FOLDERS = listOf(
+    "all" to "All",
+    "direct" to "Direct",
+    "groups" to "Groups",
+    "vault" to "Vault"
+)
 
 @Composable
 fun ConversationsScreen(
@@ -75,9 +96,36 @@ fun ConversationsScreen(
     onOpenGuide: () -> Unit,
     onOpenPro: () -> Unit,
     onOpenSettings: () -> Unit,
+    searchQuery: String = "",
+    activeFolder: String = "all",
+    vaultUnlocked: Boolean = true,
+    pairingUri: String = DeveloperInfo.WEB_ORIGIN,
+    telegramRefCode: String = "ILNG-TG-SECURE",
+    onSearchQueryChange: (String) -> Unit = {},
+    onSelectFolder: (String) -> Unit = {},
+    onUnlockVault: (String) -> Boolean = { true },
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    var vaultPinInput by remember { mutableStateOf("") }
+
+    val cleanQuery = searchQuery.trim().lowercase(Locale.US)
+    val visibleGroups = groups.filter { grp ->
+        (activeFolder == "all" || activeFolder == "groups") &&
+            (cleanQuery.isEmpty() || grp.name.lowercase(Locale.US).contains(cleanQuery) || grp.lastMessage.lowercase(Locale.US).contains(cleanQuery))
+    }
+    val visibleContacts = contacts.filter { c ->
+        val folderMatch = when (activeFolder) {
+            "vault" -> c.isSecretVault
+            "groups" -> false
+            else -> !c.isSecretVault
+        }
+        val qMatch = cleanQuery.isEmpty() ||
+            c.name.lowercase(Locale.US).contains(cleanQuery) ||
+            c.fingerprint.lowercase(Locale.US).contains(cleanQuery) ||
+            c.lastMessage.lowercase(Locale.US).contains(cleanQuery)
+        folderMatch && qMatch
+    }
 
     Column(
         modifier = modifier
@@ -147,13 +195,13 @@ fun ConversationsScreen(
                             if (proState.isProActive) {
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "PRO",
-                                    color = Color(0xFF111827),
+                                    text = if (proState.isMaxActive) "MAX" else "PRO",
+                                    color = Color(0xFF0F172A),
                                     fontWeight = FontWeight.Black,
                                     fontSize = 9.sp,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFFACC15))
+                                        .background(if (proState.isMaxActive) Color(0xFF38BDF8) else Color(0xFFFACC15))
                                         .padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
@@ -250,12 +298,20 @@ fun ConversationsScreen(
                     Surface(
                         onClick = onOpenPro,
                         shape = RoundedCornerShape(8.dp),
-                        color = if (proState.isProActive) Color(0xFFFACC15).copy(alpha = 0.16f) else Color(0xFF43B02A).copy(alpha = 0.16f),
+                        color = when {
+                            proState.isMaxActive -> Color(0xFF38BDF8).copy(alpha = 0.16f)
+                            proState.isProActive -> Color(0xFFFACC15).copy(alpha = 0.16f)
+                            else -> Color(0xFF43B02A).copy(alpha = 0.16f)
+                        },
                         modifier = Modifier
                             .weight(0.62f)
                             .border(
                                 1.dp,
-                                if (proState.isProActive) Color(0xFFFACC15).copy(alpha = 0.45f) else Color(0xFF43B02A).copy(alpha = 0.45f),
+                                when {
+                                    proState.isMaxActive -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+                                    proState.isProActive -> Color(0xFFFACC15).copy(alpha = 0.45f)
+                                    else -> Color(0xFF43B02A).copy(alpha = 0.45f)
+                                },
                                 RoundedCornerShape(8.dp)
                             )
                             .testTag("btn_pro")
@@ -266,8 +322,16 @@ fun ConversationsScreen(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = if (proState.isProActive) "Pro ✓" else "Pro ⚡",
-                                color = if (proState.isProActive) Color(0xFFFACC15) else Color(0xFF4ADE80),
+                                text = when {
+                                    proState.isMaxActive -> "Max 👑"
+                                    proState.isProActive -> "Pro ✓"
+                                    else -> "Pro ⚡"
+                                },
+                                color = when {
+                                    proState.isMaxActive -> Color(0xFF38BDF8)
+                                    proState.isProActive -> Color(0xFFFACC15)
+                                    else -> Color(0xFF4ADE80)
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1
@@ -342,6 +406,60 @@ fun ConversationsScreen(
             }
         }
 
+        // Telegram Search + Folder Filter Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                singleLine = true,
+                placeholder = { Text("Search chats, keys, messages...", fontSize = 12.sp) },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = IlingColors.TextMuted)
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(IlingColors.DarkBg)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FOLDERS.forEach { (id, label) ->
+                    val active = activeFolder == id
+                    val scale by animateFloatAsState(
+                        targetValue = if (active) 1.03f else 0.98f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "folderScale"
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .scale(scale)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) Color(0xFF2AABEE).copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { onSelectFolder(id) }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) Color(0xFF38BDF8) else IlingColors.TextMuted,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // Mesh / Local Relay banner
         if (diagnostics.activeMode != TransportMode.INTERNET_RELAY || diagnostics.localRelayRunning) {
             val label = if (diagnostics.localRelayRunning) {
@@ -377,175 +495,234 @@ fun ConversationsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
         ) {
-            item {
-                SectionLabel("GROUPS (${groups.size})")
-            }
-
-            if (groups.isEmpty()) {
+            if (activeFolder == "vault" && !proState.isMaxActive) {
                 item {
-                    Text(
-                        text = "No secure groups yet. Tap New Group to create one.",
-                        color = IlingColors.TextMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            } else {
-                items(groups, key = { it.id }) { grp ->
-                    val isSelected = activeGroupId == grp.id
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable { onSelectGroup(grp.id) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(IlingColors.DarkSurface)
+                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accent),
-                            contentAlignment = Alignment.Center
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF38BDF8))
+                        Text("Secret Vault Folder (Max)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Upgrade to iLing Max to store chats behind a PIN-protected Secret Vault.", color = IlingColors.TextMuted, fontSize = 11.sp)
+                        Button(onClick = onOpenPro) {
+                            Text("Unlock iLing Max", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else if (activeFolder == "vault" && !vaultUnlocked) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(IlingColors.DarkSurface)
+                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Enter Secret Vault PIN", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        OutlinedTextField(
+                            value = vaultPinInput,
+                            onValueChange = { vaultPinInput = it },
+                            singleLine = true,
+                            label = { Text("Vault PIN") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { if (onUnlockVault(vaultPinInput)) vaultPinInput = "" },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(grp.initials, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "# ${grp.name}",
-                                    color = if (isSelected) Color.White else IlingColors.TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(formatTime(grp.lastMessageTime), color = IlingColors.TextMuted, fontSize = 10.sp)
-                            }
-                            Text(
-                                text = grp.lastMessage.ifEmpty { "Burn limit enforced" },
-                                color = IlingColors.TextMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text("Unlock Vault")
                         }
                     }
                 }
             }
 
-            item {
-                Spacer(Modifier.height(10.dp))
-                SectionLabel("CONTACTS (${contacts.size})")
-            }
-
-            if (contacts.isEmpty()) {
+            if (activeFolder == "all" || activeFolder == "groups") {
                 item {
-                    Surface(
-                        onClick = onOpenNewChat,
-                        shape = RoundedCornerShape(10.dp),
-                        color = IlingColors.DarkSurface.copy(alpha = 0.6f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                "No paired contacts yet",
-                                color = IlingColors.TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Tap NEW CHAT to share your QR code / pairing link or scan a peer's code for E2EE 2-way messaging.",
-                                color = IlingColors.TextMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
+                    SectionLabel("GROUPS (${visibleGroups.size})")
                 }
-            } else {
-                items(contacts, key = { it.recipientHash }) { contact ->
-                    val isSelected = activeContactHash == contact.recipientHash
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable { onSelectContact(contact.recipientHash) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(40.dp)) {
+
+                if (visibleGroups.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No matching groups. Tap New Group to create one.",
+                            color = IlingColors.TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    items(visibleGroups, key = { it.id }) { grp ->
+                        val isSelected = activeGroupId == grp.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .clickable { onSelectGroup(grp.id) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(IlingColors.DarkSurface),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accent),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    contact.initials,
-                                    color = IlingColors.TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
+                                Text(grp.initials, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
-                            if (contact.status == "online") {
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .align(Alignment.BottomEnd)
-                                        .clip(CircleShape)
-                                        .background(IlingColors.StateSuccess)
-                                        .border(2.dp, IlingColors.DarkSidebar, CircleShape)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = contact.name,
+                                        text = "# ${grp.name}",
                                         color = if (isSelected) Color.White else IlingColors.TextPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (contact.verified) {
-                                        Spacer(Modifier.width(5.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.VerifiedUser,
-                                            contentDescription = "Verified",
-                                            tint = IlingColors.StateSuccess,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
+                                    Text(formatTime(grp.lastMessageTime), color = IlingColors.TextMuted, fontSize = 10.sp)
                                 }
-                                Text(formatTime(contact.lastMessageTime), color = IlingColors.TextMuted, fontSize = 10.sp)
+                                Text(
+                                    text = grp.lastMessage.ifEmpty { "Burn limit enforced" },
+                                    color = IlingColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Text(
-                                text = contact.lastMessage.ifEmpty { contact.fingerprint },
-                                color = IlingColors.TextMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeFolder != "groups" && (activeFolder != "vault" || (proState.isMaxActive && vaultUnlocked))) {
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    SectionLabel(if (activeFolder == "vault") "VAULT (${visibleContacts.size})" else "CONTACTS (${visibleContacts.size})")
+                }
+
+                if (visibleContacts.isEmpty()) {
+                    item {
+                        Surface(
+                            onClick = onOpenNewChat,
+                            shape = RoundedCornerShape(10.dp),
+                            color = IlingColors.DarkSurface.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    if (activeFolder == "vault") "Vault folder empty" else "No paired contacts yet",
+                                    color = IlingColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (activeFolder == "vault") {
+                                        "Open any chat and tap Vault in the top bar to shield it here."
+                                    } else {
+                                        "Tap NEW CHAT to share your QR code / pairing link or scan a peer's code for E2EE 2-way messaging."
+                                    },
+                                    color = IlingColors.TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(visibleContacts, key = { it.recipientHash }) { contact ->
+                        val isSelected = activeContactHash == contact.recipientHash
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .clickable { onSelectContact(contact.recipientHash) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.size(40.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(IlingColors.DarkSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        contact.initials,
+                                        color = IlingColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                if (contact.status == "online") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .align(Alignment.BottomEnd)
+                                            .clip(CircleShape)
+                                            .background(IlingColors.StateSuccess)
+                                            .border(2.dp, IlingColors.DarkSidebar, CircleShape)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = contact.name,
+                                            color = if (isSelected) Color.White else IlingColors.TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (contact.verified) {
+                                            Spacer(Modifier.width(5.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.VerifiedUser,
+                                                contentDescription = "Verified",
+                                                tint = IlingColors.StateSuccess,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(formatTime(contact.lastMessageTime), color = IlingColors.TextMuted, fontSize = 10.sp)
+                                }
+                                Text(
+                                    text = contact.lastMessage.ifEmpty { contact.fingerprint },
+                                    color = IlingColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -554,28 +731,37 @@ fun ConversationsScreen(
             item { Spacer(Modifier.height(16.dp)) }
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Image(
-                painter = painterResource(
-                    if (proState.isProActive) R.drawable.iling_brand_pro else R.drawable.iling_brand_dark
-                ),
-                contentDescription = "iLing",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(16.dp)
+            CommunityIconStrip(
+                pairingUrl = pairingUri.ifBlank { DeveloperInfo.WEB_ORIGIN },
+                refCode = telegramRefCode
             )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "iLing Native v2.7 • X25519 + Ed25519 + AES-GCM",
-                color = IlingColors.TextMuted.copy(alpha = 0.7f),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
-            )
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(
+                        if (proState.isProActive) R.drawable.iling_brand_pro else R.drawable.iling_brand_dark
+                    ),
+                    contentDescription = "iLing",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "iLing Native v2.8 • $telegramRefCode",
+                    color = IlingColors.TextMuted.copy(alpha = 0.75f),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ import com.iling.messenger.security.KeyVaultManager
 import com.iling.protocol.GroupPolicyValidator
 import com.iling.protocol.MessageKind
 import com.iling.protocol.PairingUriCodec
+import com.iling.protocol.RichMessageCodec
 import com.iling.transport.BlindDropRelayTransport
 import com.iling.transport.LocalBlindDropRelay
 import com.iling.transport.TransportEngine
@@ -182,6 +183,19 @@ class MessengerRepository(
         }
     }
 
+    suspend fun setSecretVault(recipientHash: String, secretVault: Boolean) {
+        withContext(Dispatchers.IO) {
+            db.contactDao().setSecretVault(recipientHash, secretVault)
+        }
+    }
+
+    fun rotateSessionIdentity(): IdentityKeyPair {
+        val next = keyVault.rotateIdentity()
+        identity = next
+        node.activeTransport().start(next.recipientHash)
+        return next
+    }
+
     suspend fun createGroup(name: String, adminBurnLimitMs: Long, memberHashes: List<String>): GroupEntity =
         withContext(Dispatchers.IO) {
             val cleanName = name.trim().ifEmpty { "Secure Group" }
@@ -216,7 +230,15 @@ class MessengerRepository(
             group
         }
 
-    suspend fun sendDirectMessage(contactHash: String, text: String, burnDurationMs: Long) {
+    suspend fun sendDirectMessage(
+        contactHash: String,
+        text: String,
+        burnDurationMs: Long,
+        replyToId: String = "",
+        replyToAlias: String = "",
+        replyToSnippet: String = "",
+        silent: Boolean = false
+    ) {
         withContext(Dispatchers.IO) {
             val contact = db.contactDao().findByHash(contactHash) ?: return@withContext
             val peer = PeerIdentity.fromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64)
@@ -233,21 +255,34 @@ class MessengerRepository(
                 timestampMs = now,
                 expiryDurationMs = burnDurationMs,
                 expiresAtMs = now + burnDurationMs,
-                status = "QUEUED"
+                status = "QUEUED",
+                replyToId = replyToId,
+                replyToAlias = replyToAlias,
+                replyToSnippet = replyToSnippet,
+                isSilent = silent
             )
             db.messageDao().upsert(initial)
             db.contactDao().updatePreview(contactHash, text, now)
 
-            val dispatched = node.sendDirectText(peer, text, burnDurationMs, msgId)
+            val padBlock = if (preferences.pro.value.isProActive) 256 else 0
+            val wireBody = RichMessageCodec.encode(text, replyToId, replyToAlias, replyToSnippet, silent, padBlock)
+            val dispatched = node.sendDirectText(peer, wireBody, burnDurationMs, msgId)
             db.messageDao().updateStatus(msgId, if (dispatched) "SENT" else "QUEUED")
         }
     }
 
     /**
      * Enforces {@link GroupPolicyValidator} and fans out per-member E2EE envelopes.
-     * Returns false when burnDurationMs violates group's adminBurnLimitMs.
      */
-    suspend fun sendGroupMessage(groupId: String, text: String, burnDurationMs: Long): Boolean =
+    suspend fun sendGroupMessage(
+        groupId: String,
+        text: String,
+        burnDurationMs: Long,
+        replyToId: String = "",
+        replyToAlias: String = "",
+        replyToSnippet: String = "",
+        silent: Boolean = false
+    ): Boolean =
         withContext(Dispatchers.IO) {
             val group = db.groupDao().findById(groupId) ?: return@withContext false
             if (!GroupPolicyValidator.isCompliant(group.adminBurnLimitMs, burnDurationMs)) {
@@ -274,24 +309,52 @@ class MessengerRepository(
                 timestampMs = now,
                 expiryDurationMs = burnDurationMs,
                 expiresAtMs = now + burnDurationMs,
-                status = if (members.isEmpty()) "SENT" else "QUEUED"
+                status = if (members.isEmpty()) "SENT" else "QUEUED",
+                replyToId = replyToId,
+                replyToAlias = replyToAlias,
+                replyToSnippet = replyToSnippet,
+                isSilent = silent
             )
             db.messageDao().upsert(entity)
             db.groupDao().updatePreview(groupId, text, now)
 
             if (members.isNotEmpty()) {
+                val padBlock = if (preferences.pro.value.isProActive) 256 else 0
+                val wireBody = RichMessageCodec.encode(text, replyToId, replyToAlias, replyToSnippet, silent, padBlock)
                 node.sendGroupText(
                     members = members,
                     groupId = group.id,
                     groupName = group.name,
                     adminBurnLimitMs = group.adminBurnLimitMs,
-                    text = text,
+                    text = wireBody,
                     burnDurationMs = burnDurationMs
                 )
                 db.messageDao().updateStatus(msgId, "SENT")
             }
             true
         }
+
+    suspend fun sendReaction(conversationId: String, isGroup: Boolean, messageId: String, emoji: String) {
+        withContext(Dispatchers.IO) {
+            val existing = db.messageDao().findById(messageId)
+            if (existing != null) {
+                val next = toggleReactionCsv(existing.reactionsCsv, emoji)
+                db.messageDao().updateReactions(messageId, next)
+            }
+            if (!isGroup) {
+                db.contactDao().findByHash(conversationId)?.let { c ->
+                    val peer = PeerIdentity.fromBase64(c.x25519PublicBase64, c.ed25519PublicBase64)
+                    node.sendControl(MessageKind.REACTION, peer, messageId, "", emoji)
+                }
+            }
+        }
+    }
+
+    private fun toggleReactionCsv(csv: String, emoji: String): String {
+        val list = csv.split(",").filter { it.isNotBlank() }.toMutableList()
+        if (list.contains(emoji)) list.remove(emoji) else list.add(emoji)
+        return list.takeLast(6).joinToString(",")
+    }
 
     suspend fun burnMessage(messageId: String) {
         withContext(Dispatchers.IO) {
@@ -365,6 +428,11 @@ class MessengerRepository(
         }
     }
 
+    fun updateBackupRelayUrl(url: String) {
+        val cleaned = url.trim()
+        preferences.updatePrivacy { it.copy(backupRelayUrl = cleaned) }
+    }
+
     fun toggleLocalRelay(enable: Boolean, port: Int = 8787) {
         scope.launch {
             if (enable) {
@@ -401,23 +469,29 @@ class MessengerRepository(
         for (ev in events) {
             when (ev) {
                 is TwoWayMessengerNode.NodeEvent.DirectMessageReceived -> {
-                    ensureContactExists(ev.sender, ev.senderAlias, ev.senderHandle, ev.text, ev.timestampMs)
+                    val decoded = RichMessageCodec.decode(ev.text)
+                    ensureContactExists(ev.sender, ev.senderAlias, ev.senderHandle, decoded.text, ev.timestampMs)
                     val entity = MessageEntity(
                         id = ev.messageId,
                         conversationId = ev.sender.recipientHash,
                         isGroup = false,
                         senderId = ev.sender.recipientHash,
                         senderAlias = ev.senderAlias.ifEmpty { ev.sender.fingerprint },
-                        text = ev.text,
+                        text = decoded.text,
                         timestampMs = ev.timestampMs,
                         expiryDurationMs = ev.burnDurationMs,
                         expiresAtMs = System.currentTimeMillis() + ev.burnDurationMs,
-                        status = "READ"
+                        status = "READ",
+                        replyToId = decoded.replyToId,
+                        replyToAlias = decoded.replyToAlias,
+                        replyToSnippet = decoded.replyToSnippet,
+                        isSilent = decoded.isSilent
                     )
                     db.messageDao().upsert(entity)
-                    db.contactDao().updatePreview(ev.sender.recipientHash, ev.text, ev.timestampMs)
+                    db.contactDao().updatePreview(ev.sender.recipientHash, decoded.text, ev.timestampMs)
                 }
                 is TwoWayMessengerNode.NodeEvent.GroupMessageReceived -> {
+                    val decoded = RichMessageCodec.decode(ev.text)
                     ensureContactExists(ev.sender, ev.senderAlias, "@peer", "", ev.timestampMs)
                     val existingGroup = db.groupDao().findById(ev.groupId)
                     if (existingGroup == null) {
@@ -429,7 +503,7 @@ class MessengerRepository(
                                 ownerId = ev.sender.recipientHash,
                                 memberHashesCsv = ev.sender.recipientHash,
                                 adminBurnLimitMs = ev.adminBurnLimitMs,
-                                lastMessage = ev.text,
+                                lastMessage = decoded.text,
                                 lastMessageTime = ev.timestampMs
                             )
                         )
@@ -445,14 +519,18 @@ class MessengerRepository(
                             isGroup = true,
                             senderId = ev.sender.recipientHash,
                             senderAlias = ev.senderAlias.ifEmpty { ev.sender.fingerprint },
-                            text = ev.text,
+                            text = decoded.text,
                             timestampMs = ev.timestampMs,
                             expiryDurationMs = clampedBurn,
                             expiresAtMs = System.currentTimeMillis() + clampedBurn,
-                            status = "READ"
+                            status = "READ",
+                            replyToId = decoded.replyToId,
+                            replyToAlias = decoded.replyToAlias,
+                            replyToSnippet = decoded.replyToSnippet,
+                            isSilent = decoded.isSilent
                         )
                     )
-                    db.groupDao().updatePreview(ev.groupId, ev.text, ev.timestampMs)
+                    db.groupDao().updatePreview(ev.groupId, decoded.text, ev.timestampMs)
                 }
                 is TwoWayMessengerNode.NodeEvent.DeliveryAckReceived -> {
                     db.messageDao().updateStatus(ev.targetMessageId, "DELIVERED")
@@ -464,6 +542,12 @@ class MessengerRepository(
                     db.messageDao().markBurned(ev.targetMessageId)
                     delay(1000)
                     db.messageDao().deleteById(ev.targetMessageId)
+                }
+                is TwoWayMessengerNode.NodeEvent.ReactionReceived -> {
+                    val target = db.messageDao().findById(ev.targetMessageId)
+                    if (target != null && ev.emoji.isNotBlank()) {
+                        db.messageDao().updateReactions(ev.targetMessageId, toggleReactionCsv(target.reactionsCsv, ev.emoji))
+                    }
                 }
                 is TwoWayMessengerNode.NodeEvent.ScreenshotAlertReceived -> {
                     val convId = ev.groupId.ifEmpty { ev.from.recipientHash }
@@ -560,7 +644,6 @@ class MessengerRepository(
 
     private fun startBackgroundLoops() {
         loopJob = scope.launch {
-            billing.refreshFromServer(identity.recipientHash)
             while (isActive) {
                 syncNow()
                 delay(if (preferences.pro.value.isProActive) 1_200L else 2_800L)

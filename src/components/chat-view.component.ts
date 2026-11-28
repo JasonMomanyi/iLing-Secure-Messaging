@@ -2,11 +2,12 @@ import { AfterViewChecked, Component, ElementRef, ViewChild, computed, inject, o
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Contact, Message, StoreService } from '../services/store.service';
+import { CommunityIconsComponent } from './community-icons.component';
 
 @Component({
   selector: 'app-chat-view',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, CommunityIconsComponent],
   host: { '(window:keyup)': 'onWindowKeyUp($event)' },
   template: `
     @if (activeContext(); as context) {
@@ -36,13 +37,21 @@ import { Contact, Message, StoreService } from '../services/store.service';
             </div>
           </div>
 
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2">
             @if (store.premiumSvc.isPro()) {
-              <button (click)="openPro.emit()" class="px-2 py-0.5 rounded bg-[#FACC15]/20 border border-[#FACC15]/40 text-[#FACC15] text-[10px] font-black">
-                PRO 1.2s
+              <button (click)="store.decoyLockActive.set(true)" title="Quick Decoy Lock"
+                      class="watermelon-spring px-2 py-1 rounded-lg bg-dark-bg border border-dark-input hover:border-[#FACC15] text-[10px] font-bold text-gray-300">
+                Hide
+              </button>
+              <button (click)="openPro.emit()" class="magic-shimmer-btn px-2 py-0.5 rounded bg-[#FACC15]/20 border border-[#FACC15]/40 text-[#FACC15] text-[10px] font-black">
+                {{ store.premiumSvc.isMax() ? 'MAX 👑' : 'PRO 1.2s' }}
               </button>
             }
             @if (context.contact) {
+              <button (click)="toggleVault(context.contact)" [ngClass]="context.contact.isSecretVault ? 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#38BDF8]' : 'border-dark-input text-gray-400'"
+                      class="hover:text-white text-[11px] font-bold border px-2 py-1 rounded-lg">
+                {{ context.contact.isSecretVault ? '🔒 Vaulted' : 'Vault' }}
+              </button>
               <button (click)="openSafetyVerify(context.contact)" [class.text-state-success]="context.contact.verified" [class.text-gray-400]="!context.contact.verified" class="hover:text-white text-xs font-bold border border-dark-input px-2.5 py-1 rounded-lg">
                 {{ context.contact.verified ? '✓ Verified' : 'Verify Keys' }}
               </button>
@@ -53,56 +62,108 @@ import { Contact, Message, StoreService } from '../services/store.service';
           </div>
         </header>
 
-        <!-- Messages -->
-        <div #scrollContainer class="flex-1 overflow-y-auto p-4 space-y-5 scrollbar-hide" [ngClass]="store.theme().wallpaper">
-          <div class="mt-4 mb-6 px-2">
-            <div class="w-12 h-12 rounded-full bg-dark-surface flex items-center justify-center text-lg font-bold text-white mb-2">{{ context.initials }}</div>
-            <h1 class="text-xl font-bold text-white">Welcome to {{ context.name }}.</h1>
-            <p class="text-gray-400 text-xs mt-1">
-              End-to-end encrypted with X25519 + Ed25519 + AES-256-GCM.
+        <!-- Telegram-Style Asymmetric Messages -->
+        <div #scrollContainer class="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-hide" [ngClass]="store.theme().wallpaper">
+          <div class="mt-3 mb-5 px-2 text-center">
+            <div class="w-12 h-12 mx-auto rounded-full bg-dark-surface flex items-center justify-center text-lg font-bold text-white mb-2 ring-2 ring-[#2AABEE]/30">{{ context.initials }}</div>
+            <h1 class="text-base font-bold text-white">{{ context.name }}</h1>
+            <p class="text-gray-400 text-[11px] mt-1">
+              E2EE X25519 + Ed25519 + AES-256-GCM • {{ store.premiumSvc.isPro() ? '256B Padded' : 'Standard Envelope' }}
               @if (context.adminLimit > 0) {
-                <span class="text-ephemeral-light block mt-1">Group Burn Limit: {{ formatDuration(context.adminLimit) }}.</span>
+                <span class="text-ephemeral-light block mt-0.5">Group Burn Limit: {{ formatDuration(context.adminLimit) }}.</span>
               }
             </p>
           </div>
 
           @for (msg of store.currentConversationMessages(); track msg.id) {
-            <div class="group flex gap-3 px-2 py-1 relative" [style.opacity]="calculateOpacity(msg)">
+            <div class="group flex flex-col px-1 blur-fade-enter"
+                 [ngClass]="msg.senderId === 'system' ? 'items-center' : (msg.senderId === 'me' ? 'items-end' : 'items-start')"
+                 [style.opacity]="calculateOpacity(msg)">
               @if (msg.senderId === 'system') {
-                <div class="w-full flex justify-center">
-                  <span class="bg-state-danger/15 text-state-danger text-xs px-3 py-1 rounded">{{ msg.text }}</span>
-                </div>
+                <span class="bg-state-danger/15 text-state-danger text-xs px-3 py-1 rounded-full">{{ msg.text }}</span>
               } @else {
-                <div class="w-9 h-9 rounded-full flex-shrink-0 flex items-center justify-center text-white text-xs font-bold"
-                     [ngClass]="msg.senderId === 'me' ? store.userProfile().avatarColor : 'bg-dark-surface'">
-                  {{ msg.senderId === 'me' ? 'ME' : context.initials }}
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2 mb-1">
-                    <span class="font-semibold text-white text-xs">{{ msg.senderId === 'me' ? store.userProfile().name : msg.senderAlias }}</span>
-                    <span class="text-[10px] text-gray-500">{{ formatTime(msg.timestamp) }}</span>
-                    <span class="text-[10px] text-gray-500 ml-auto font-mono">{{ calculateTimeRemaining(msg) }} left</span>
+                <div class="max-w-[84%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-sm relative border"
+                     [ngClass]="msg.senderId === 'me'
+                       ? 'bg-gradient-to-br from-[#1C3B57] to-[#162C46] border-[#2AABEE]/35 text-gray-100 rounded-br-sm'
+                       : 'bg-dark-surface border-dark-input text-gray-100 rounded-bl-sm'">
+
+                  @if (context.type === 'server' && msg.senderId !== 'me') {
+                    <div class="text-[11px] font-bold text-[#38BDF8] mb-0.5">{{ msg.senderAlias }}</div>
+                  }
+
+                  @if (msg.replyToSnippet) {
+                    <div class="mb-1.5 pl-2 border-l-2 border-[#38BDF8] bg-black/20 rounded-r py-1 pr-2">
+                      <div class="text-[10px] font-bold text-[#38BDF8]">{{ msg.replyToAlias || 'Reply' }}</div>
+                      <div class="text-[11px] text-gray-300 truncate max-w-[220px]">{{ msg.replyToSnippet }}</div>
+                    </div>
+                  }
+
+                  <div class="whitespace-pre-wrap break-words text-[13.5px] leading-snug">
+                    @for (seg of parseSegments(msg.text); track $index) {
+                      @if (seg.spoiler) {
+                        <span (click)="toggleSpoiler(msg.id + '-' + $index)"
+                              class="tg-spoiler"
+                              [class.revealed]="isSpoilerOpen(msg.id + '-' + $index)"
+                              title="Click to reveal spoiler">{{ seg.text }}</span>
+                      } @else {
+                        <span>{{ seg.text }}</span>
+                      }
+                    }
+                  </div>
+
+                  <div class="mt-1 flex items-center justify-end gap-1.5 text-[10px] font-mono"
+                       [ngClass]="msg.senderId === 'me' ? 'text-[#93C5FD]' : 'text-gray-400'">
+                    @if (msg.silent) {
+                      <span title="Sent silently">🔇</span>
+                    }
+                    <span>{{ calculateTimeRemaining(msg) }}</span>
+                    <span>•</span>
+                    <span>{{ formatTime(msg.timestamp) }}</span>
                     @if (msg.senderId === 'me') {
-                      <span class="text-[11px] font-bold" [class.text-state-success]="msg.status === 'delivered' || msg.status === 'read'" [class.text-gray-500]="msg.status !== 'delivered' && msg.status !== 'read'">
+                      <span class="font-bold" [ngClass]="msg.status === 'delivered' || msg.status === 'read' ? 'text-[#38BDF8]' : 'text-gray-400'">
                         {{ msg.status === 'delivered' || msg.status === 'read' ? '✓✓' : (msg.status === 'sent' ? '✓' : '⏳') }}
                       </span>
                     }
-                    <button (click)="store.burnMessage(msg.id)" class="text-gray-500 hover:text-state-danger text-xs" title="Burn">🗑</button>
                   </div>
-                  <div class="whitespace-pre-wrap break-words text-sm p-3 rounded-2xl w-fit max-w-[90%]"
-                       [ngClass]="msg.senderId === 'me' ? 'bg-ephemeral/20 border border-ephemeral/30 text-gray-100 rounded-tl-none' : 'bg-dark-input/80 text-gray-200 rounded-tl-none'">
-                    {{ msg.text }}
+                </div>
+
+                @if (msg.reactions && msg.reactions.length > 0) {
+                  <div class="flex flex-wrap gap-1 mt-1 px-1">
+                    @for (emoji of msg.reactions; track emoji) {
+                      <button (click)="store.toggleReaction(msg.id, emoji)"
+                              class="watermelon-spring px-2 py-0.5 rounded-full bg-dark-surface border border-[#2AABEE]/35 text-xs hover:border-[#2AABEE]">
+                        {{ emoji }}
+                      </button>
+                    }
                   </div>
+                }
+
+                <div class="flex items-center gap-1 mt-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                  @for (em of quickReactions; track em) {
+                    <button (click)="store.toggleReaction(msg.id, em)"
+                            class="w-6 h-6 rounded-full hover:bg-dark-surface text-xs flex items-center justify-center">{{ em }}</button>
+                  }
+                  <button (click)="store.replyTarget.set(msg)" class="px-1.5 py-0.5 rounded bg-dark-surface/80 hover:text-white text-[10px] text-gray-400" title="Reply">↩ Reply</button>
+                  <button (click)="store.burnMessage(msg.id)" class="px-1.5 py-0.5 rounded bg-dark-surface/80 hover:text-state-danger text-[10px] text-gray-400" title="Burn">🗑</button>
                 </div>
               }
             </div>
           }
         </div>
 
-        <!-- Composer -->
-        <div class="p-3 bg-dark-bg flex-shrink-0">
-          <div class="bg-dark-input rounded-xl flex items-center px-3 py-2 border border-dark-divider focus-within:border-ephemeral/60">
-            <select [ngModel]="expirySelection" (ngModelChange)="onExpiryChanged($event)" class="bg-dark-surface text-xs text-gray-200 rounded px-2 py-1 mr-2 outline-none">
+        <!-- Composer + Reply Bar -->
+        <div class="p-3 bg-dark-bg flex-shrink-0 space-y-2 border-t border-dark-divider/50">
+          @if (store.replyTarget(); as rt) {
+            <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-dark-surface border-l-4 border-[#2AABEE] blur-fade-enter">
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold text-[#38BDF8]">Replying to {{ rt.senderId === 'me' ? 'Yourself' : rt.senderAlias }}</div>
+                <div class="text-xs text-gray-300 truncate">{{ rt.text }}</div>
+              </div>
+              <button (click)="store.replyTarget.set(null)" class="text-gray-400 hover:text-white text-xs px-1">✕</button>
+            </div>
+          }
+          <div class="bg-dark-input rounded-xl flex items-center gap-1.5 px-2.5 py-2 border border-dark-divider focus-within:border-[#2AABEE]/70">
+            <select [ngModel]="expirySelection" (ngModelChange)="onExpiryChanged($event)" class="bg-dark-surface text-xs text-gray-200 rounded px-2 py-1 outline-none">
               <option value="5000">{{ store.premiumSvc.isPro() ? '5s Pro' : '5s (Pro 🔒)' }}</option>
               <option value="10000">{{ store.premiumSvc.isPro() ? '10s Pro' : '10s (Pro 🔒)' }}</option>
               <option value="15000">15s</option>
@@ -112,9 +173,15 @@ import { Contact, Message, StoreService } from '../services/store.service';
               <option value="604800000">1w</option>
               <option value="2592000000">{{ store.premiumSvc.isPro() ? '30d Pro' : '30d (Pro 🔒)' }}</option>
             </select>
+            <button (click)="toggleSilent()" [title]="store.premiumSvc.isMax() ? 'Toggle Silent Send' : 'Max Feature: Silent Send'"
+                    class="px-2 py-1 rounded text-xs font-bold transition-colors"
+                    [ngClass]="store.silentSend() && store.premiumSvc.isMax() ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : 'text-gray-400 hover:text-white'">
+              {{ store.silentSend() && store.premiumSvc.isMax() ? '🔇' : '🔔' }}
+            </button>
+            <button (click)="wrapSpoiler()" title="Wrap ||spoiler||" class="px-1.5 py-1 rounded text-[11px] font-mono text-gray-400 hover:text-white">||</button>
             <input [(ngModel)]="messageText" (keydown.enter)="onEnter($event)" placeholder="Encrypted message to {{ context.name }}"
-                   class="flex-1 bg-transparent text-gray-100 placeholder-gray-500 outline-none text-sm" autocomplete="off" spellcheck="false">
-            <button (click)="send()" [disabled]="!messageText.trim()" class="ml-2 px-3 py-1.5 bg-ephemeral hover:bg-ephemeral-dark disabled:opacity-40 text-white rounded-lg text-xs font-bold">
+                   class="flex-1 bg-transparent text-gray-100 placeholder-gray-500 outline-none text-sm min-w-0" autocomplete="off" spellcheck="false">
+            <button (click)="send()" [disabled]="!messageText.trim()" class="magic-shimmer-btn watermelon-spring px-3.5 py-1.5 bg-[#2AABEE] hover:bg-[#1E96D1] disabled:opacity-40 text-white rounded-lg text-xs font-bold">
               Send
             </button>
           </div>
@@ -139,21 +206,22 @@ import { Contact, Message, StoreService } from '../services/store.service';
         </div>
       }
     } @else {
-      <div class="h-full flex flex-col items-center justify-center text-gray-400 bg-dark-bg p-8 text-center space-y-4">
-        <img [src]="store.premiumSvc.isPro() ? 'logo-pro.png' : 'logo-dark.png'" alt="iLing Shield" class="w-24 h-24 rounded-2xl object-contain">
+      <div class="h-full flex flex-col items-center justify-center text-gray-400 bg-dark-bg p-8 text-center space-y-5 blur-fade-enter">
+        <img [src]="store.premiumSvc.isPro() ? 'logo-pro.png' : 'logo-dark.png'" alt="iLing Shield" class="watermelon-spring w-24 h-24 rounded-2xl object-contain">
         <div>
           <h3 class="text-lg font-bold text-gray-200 mb-1">No active secure channel</h3>
-          <p class="text-xs text-gray-400 max-w-sm">Pair a second device from the sidebar ("+ Pair Device") or select a contact/group to start encrypted 2-way communication.</p>
+          <p class="text-xs text-gray-400 max-w-sm">Pair a second device from the sidebar ("+ Pair Device") or select a chat folder to start encrypted 2-way communication.</p>
         </div>
         <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-          <button (click)="openPro.emit()" class="px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black">
-            Upgrade to iLing Pro (M-Pesa / Card)
+          <button (click)="openPro.emit()" class="magic-shimmer-btn watermelon-spring px-4 py-2 rounded-xl bg-gradient-to-r from-[#FACC15] to-[#F59E0B] text-[#111827] text-xs font-black">
+            iLing Pro / Max (M-Pesa STK)
           </button>
-          <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
-             class="px-4 py-2 rounded-xl bg-[#23A559]/20 border border-[#23A559]/50 text-[#34D399] text-xs font-bold hover:bg-[#23A559]/30">
-            Download Android App ↗
+          <a [href]="store.premiumSvc.community.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+             class="watermelon-spring px-4 py-2 rounded-xl bg-[#23A559]/20 border border-[#23A559]/50 text-[#34D399] text-xs font-bold hover:bg-[#23A559]/30">
+            Android App APK
           </a>
         </div>
+        <app-community-icons [telegramShareUrl]="telegramShareHref()"></app-community-icons>
       </div>
     }
   `,
@@ -166,6 +234,68 @@ export class ChatViewComponent implements AfterViewChecked {
   showPrivacyMismatch = signal(false);
   verifyingContact = signal<Contact | null>(null);
   safetyNumberText = signal('');
+  revealedSpoilers = signal<Set<string>>(new Set());
+  readonly quickReactions = ['❤️', '👍', '🔥', '🔒', '⚡', '👀'];
+
+  telegramShareHref(): string {
+    const url = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';
+    return this.store.premiumSvc.buildTelegramShareUrl(url, this.store.telegramRefCode());
+  }
+
+  toggleVault(contact: Contact) {
+    if (!this.store.premiumSvc.isMax()) {
+      this.openPro.emit();
+      return;
+    }
+    this.store.toggleContactSecretVault(contact.id);
+  }
+
+  toggleSilent() {
+    if (!this.store.premiumSvc.isMax()) {
+      this.openPro.emit();
+      return;
+    }
+    this.store.silentSend.update((v) => !v);
+  }
+
+  wrapSpoiler() {
+    if (!this.messageText.trim()) {
+      this.messageText = '||secret||';
+    } else if (!this.messageText.includes('||')) {
+      this.messageText = `||${this.messageText.trim()}||`;
+    }
+  }
+
+  parseSegments(text: string): { text: string; spoiler: boolean }[] {
+    const out: { text: string; spoiler: boolean }[] = [];
+    const regex = /\|\|(.+?)\|\|/gs;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        out.push({ text: text.slice(lastIndex, match.index), spoiler: false });
+      }
+      out.push({ text: match[1], spoiler: true });
+      lastIndex = regex.lastIndex;
+    }
+    if (lastIndex < text.length || out.length === 0) {
+      out.push({ text: text.slice(lastIndex), spoiler: false });
+    }
+    return out;
+  }
+
+  isSpoilerOpen(key: string): boolean {
+    return this.revealedSpoilers().has(key);
+  }
+
+  toggleSpoiler(key: string) {
+    this.revealedSpoilers.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   @ViewChild('scrollContainer') private scrollContainer?: ElementRef;
 

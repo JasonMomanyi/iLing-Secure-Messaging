@@ -15,6 +15,11 @@ export interface Message {
   expiresAt: number;
   status: 'queued' | 'sent' | 'delivered' | 'read' | 'expired';
   isBurned: boolean;
+  replyToId?: string;
+  replyToAlias?: string;
+  replyToSnippet?: string;
+  silent?: boolean;
+  reactions?: string[];
 }
 
 export interface Contact {
@@ -30,6 +35,7 @@ export interface Contact {
   publicKeyFingerprint: string;
   verified: boolean;
   endpointHint?: string;
+  isSecretVault?: boolean;
 }
 
 export interface Server {
@@ -108,6 +114,13 @@ export class StoreService {
   readonly myFingerprint = signal<string>('');
   readonly myRecipientHash = signal<string>('');
   readonly nowMs = signal<number>(Date.now());
+  readonly activeFolder = signal<'all' | 'direct' | 'groups' | 'vault'>('all');
+  readonly searchQuery = signal<string>('');
+  readonly vaultUnlocked = signal<boolean>(false);
+  readonly decoyLockActive = signal<boolean>(false);
+  readonly replyTarget = signal<Message | null>(null);
+  readonly silentSend = signal<boolean>(false);
+  readonly telegramRefCode = computed(() => this.premiumSvc.computeTelegramRefCode(this.myFingerprint()));
 
   readonly theme = signal<ThemeSettings>(
     this.loadJson<ThemeSettings>(STORAGE_THEME, {
@@ -235,8 +248,21 @@ export class StoreService {
     const id = await this.cryptoSvc.initialize();
     this.myFingerprint.set(id.fingerprint);
     this.myRecipientHash.set(id.recipientHash);
-    this.premiumSvc.refreshFromServer(id.recipientHash);
+    this.premiumSvc.checkGatewayStatus();
     this.pollInbox();
+  }
+
+  async rotateSessionIdentity() {
+    const fresh = await this.cryptoSvc.rotateIdentity();
+    this.myFingerprint.set(fresh.fingerprint);
+    this.myRecipientHash.set(fresh.recipientHash);
+    this.pollInbox();
+  }
+
+  toggleContactSecretVault(contactId: string) {
+    this.contacts.update((list) =>
+      list.map((c) => (c.id === contactId ? { ...c, isSecretVault: !c.isSecretVault } : c))
+    );
   }
 
   private scheduleNextPoll() {
@@ -428,6 +454,9 @@ export class StoreService {
     if (server) {
       if (!this.checkBurnCompliance(server.id, expiryMs)) return;
       const msgId = this.generateUUID();
+      const reply = this.replyTarget();
+      const silent = this.silentSend() && this.premiumSvc.isMax();
+      const padBytes = this.premiumSvc.isPro() ? 256 : 0;
       const localMsg: Message = {
         id: msgId,
         conversationId: server.id,
@@ -440,11 +469,24 @@ export class StoreService {
         expiresAt: now + expiryMs,
         status: 'queued',
         isBurned: false,
+        replyToId: reply?.id,
+        replyToAlias: reply?.senderAlias,
+        replyToSnippet: reply?.text?.slice(0, 90),
+        silent,
       };
+      this.replyTarget.set(null);
       this.messages.update((msgs) => [...msgs, localMsg]);
       this.servers.update((sList) =>
         sList.map((s) => (s.id === server.id ? { ...s, lastMessage: text, lastMessageTime: now } : s))
       );
+
+      const wireBody = this.cryptoSvc.encodeRichBody(text, {
+        replyToId: reply?.id,
+        replyToAlias: reply?.senderAlias,
+        replyToSnippet: reply?.text,
+        silent,
+        padBlockBytes: padBytes,
+      });
 
       let sentAny = server.memberIds.length === 0;
       for (const memberId of server.memberIds) {
@@ -462,7 +504,7 @@ export class StoreService {
             groupId: server.id,
             groupName: server.name,
             groupAdminBurnLimitMs: server.adminBurnLimit,
-            body: text,
+            body: wireBody,
           },
           now,
           expiryMs
@@ -475,6 +517,9 @@ export class StoreService {
 
     if (!contact) return;
     const msgId = this.generateUUID();
+    const reply = this.replyTarget();
+    const silent = this.silentSend() && this.premiumSvc.isMax();
+    const padBytes = this.premiumSvc.isPro() ? 256 : 0;
     const localMsg: Message = {
       id: msgId,
       conversationId: contact.id,
@@ -487,11 +532,24 @@ export class StoreService {
       expiresAt: now + expiryMs,
       status: 'queued',
       isBurned: false,
+      replyToId: reply?.id,
+      replyToAlias: reply?.senderAlias,
+      replyToSnippet: reply?.text?.slice(0, 90),
+      silent,
     };
+    this.replyTarget.set(null);
     this.messages.update((msgs) => [...msgs, localMsg]);
     this.contacts.update((cList) =>
       cList.map((c) => (c.id === contact.id ? { ...c, lastMessage: text, lastMessageTime: now } : c))
     );
+
+    const wireBody = this.cryptoSvc.encodeRichBody(text, {
+      replyToId: reply?.id,
+      replyToAlias: reply?.senderAlias,
+      replyToSnippet: reply?.text,
+      silent,
+      padBlockBytes: padBytes,
+    });
 
     const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
     const env = await this.cryptoSvc.sealPayload(
@@ -505,7 +563,7 @@ export class StoreService {
         groupId: '',
         groupName: '',
         groupAdminBurnLimitMs: 0,
-        body: text,
+        body: wireBody,
       },
       now,
       expiryMs
@@ -513,9 +571,30 @@ export class StoreService {
     const ok = await this.transportSvc.sendEnvelope(mode, env);
     if (ok) {
       this.updateMessageStatus(msgId, 'sent');
-    } else {
+    } else if (this.retryOutbox.length < (this.premiumSvc.isPro() ? 100 : 25)) {
       this.retryOutbox.push({ envelope: env, localMsgId: msgId, expiresAt: now + expiryMs });
     }
+  }
+
+  async toggleReaction(messageId: string, emoji: string) {
+    this.applyReactionLocal(messageId, emoji);
+    const contact = this.activeContact();
+    if (contact) {
+      const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+      await this.sendControlAck(MessageKind.REACTION, peer, messageId, '', emoji);
+    }
+  }
+
+  private applyReactionLocal(messageId: string, emoji: string) {
+    if (!emoji) return;
+    this.messages.update((list) =>
+      list.map((m) => {
+        if (m.id !== messageId) return m;
+        const cur = m.reactions || [];
+        const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji].slice(-6);
+        return { ...m, reactions: next };
+      })
+    );
   }
 
   async pollInbox() {
@@ -550,22 +629,28 @@ export class StoreService {
         const sender = opened.sender;
 
         if (p.kind === MessageKind.DIRECT_CHAT) {
-          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, p.body, opened.timestampMs);
+          const rich = this.cryptoSvc.decodeRichBody(p.body);
+          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, rich.text, opened.timestampMs);
           this.appendInboundMessage({
             id: opened.messageId,
             conversationId: sender.recipientHash,
             isGroup: false,
             senderId: sender.recipientHash,
             senderAlias: p.senderAlias || sender.fingerprint,
-            text: p.body,
+            text: rich.text,
             timestamp: opened.timestampMs,
             expiryDuration: opened.burnDurationMs,
             expiresAt: Date.now() + opened.burnDurationMs,
             status: 'read',
             isBurned: false,
+            replyToId: rich.replyToId || undefined,
+            replyToAlias: rich.replyToAlias || undefined,
+            replyToSnippet: rich.replyToSnippet || undefined,
+            silent: rich.silent,
           });
           await this.sendControlAck(MessageKind.DELIVERY_ACK, sender, opened.messageId, '', '');
         } else if (p.kind === MessageKind.GROUP_CHAT) {
+          const rich = this.cryptoSvc.decodeRichBody(p.body);
           this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, '', opened.timestampMs);
           if (!this.servers().some((s) => s.id === p.groupId)) {
             this.servers.update((prev) => [
@@ -577,7 +662,7 @@ export class StoreService {
                 memberIds: [sender.recipientHash],
                 adminBurnLimit: p.groupAdminBurnLimitMs,
                 color: 'bg-ephemeral',
-                lastMessage: p.body,
+                lastMessage: rich.text,
                 lastMessageTime: opened.timestampMs,
               },
               ...prev,
@@ -589,12 +674,16 @@ export class StoreService {
             isGroup: true,
             senderId: sender.recipientHash,
             senderAlias: p.senderAlias || sender.fingerprint,
-            text: p.body,
+            text: rich.text,
             timestamp: opened.timestampMs,
             expiryDuration: opened.burnDurationMs,
             expiresAt: Date.now() + opened.burnDurationMs,
             status: 'read',
             isBurned: false,
+            replyToId: rich.replyToId || undefined,
+            replyToAlias: rich.replyToAlias || undefined,
+            replyToSnippet: rich.replyToSnippet || undefined,
+            silent: rich.silent,
           });
           await this.sendControlAck(MessageKind.DELIVERY_ACK, sender, opened.messageId, p.groupId, '');
         } else if (p.kind === MessageKind.DELIVERY_ACK) {
@@ -603,6 +692,8 @@ export class StoreService {
           this.updateMessageStatus(p.targetMessageId, 'read');
         } else if (p.kind === MessageKind.BURN_NOTIFY) {
           this.burnMessageLocal(p.targetMessageId);
+        } else if (p.kind === MessageKind.REACTION) {
+          this.applyReactionLocal(p.targetMessageId, p.body);
         } else if (p.kind === MessageKind.SCREENSHOT_ALERT) {
           this.appendInboundMessage({
             id: this.generateUUID(),
