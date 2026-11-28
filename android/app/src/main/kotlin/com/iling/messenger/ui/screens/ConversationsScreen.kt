@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.db.ContactEntity
@@ -56,6 +57,7 @@ import java.util.Locale
 @Composable
 fun ConversationsScreen(
     profile: UserProfileState,
+    proState: ProEntitlementState,
     contacts: List<ContactEntity>,
     groups: List<GroupEntity>,
     activeContactHash: String?,
@@ -67,6 +69,7 @@ fun ConversationsScreen(
     onOpenNewGroup: () -> Unit,
     onOpenTransport: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenPro: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -127,14 +130,30 @@ fun ConversationsScreen(
                     Spacer(Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile.name,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = profile.name,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (proState.isProActive) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "PRO",
+                                    color = Color(0xFF111827),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFFFACC15))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = profile.handle,
@@ -167,10 +186,10 @@ fun ConversationsScreen(
                     }
                 }
 
-                // Action grid: Transport & Guide
+                // Action grid: Transport, Guide, and iLing Pro
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         onClick = onOpenTransport,
@@ -182,16 +201,16 @@ fun ConversationsScreen(
                             .testTag("btn_transport")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = diagnostics.activeMode.displayName,
                                 color = IlingColors.TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -204,22 +223,50 @@ fun ConversationsScreen(
                         shape = RoundedCornerShape(8.dp),
                         color = IlingColors.DarkBg.copy(alpha = 0.7f),
                         modifier = Modifier
-                            .weight(0.65f)
+                            .weight(0.6f)
                             .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(8.dp))
                             .testTag("btn_guide")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = IlingColors.StateWarning, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
+                            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = IlingColors.StateWarning, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Guide",
                                 color = IlingColors.TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenPro,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (proState.isProActive) Color(0xFFFACC15).copy(alpha = 0.16f) else Color(0xFF43B02A).copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .weight(0.62f)
+                            .border(
+                                1.dp,
+                                if (proState.isProActive) Color(0xFFFACC15).copy(alpha = 0.45f) else Color(0xFF43B02A).copy(alpha = 0.45f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .testTag("btn_pro")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (proState.isProActive) "Pro ✓" else "Pro ⚡",
+                                color = if (proState.isProActive) Color(0xFFFACC15) else Color(0xFF4ADE80),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
                             )
                         }
                     }
@@ -510,7 +557,7 @@ fun ConversationsScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "iLing Native v2.4 • X25519 + Ed25519 + AES-GCM",
+                text = "iLing Native v2.5 • X25519 + Ed25519 + AES-GCM",
                 color = IlingColors.TextMuted.copy(alpha = 0.7f),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace

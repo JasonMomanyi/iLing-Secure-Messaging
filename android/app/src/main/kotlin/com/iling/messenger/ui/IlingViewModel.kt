@@ -8,6 +8,10 @@ import com.iling.messenger.data.AccentPreset
 import com.iling.messenger.data.DecorationPreset
 import com.iling.messenger.data.FontStyle
 import com.iling.messenger.data.PrivacyNetworkState
+import com.iling.messenger.data.PaymentMethodOption
+import com.iling.messenger.data.PaymentOrderInfo
+import com.iling.messenger.data.ProEntitlementState
+import com.iling.messenger.data.ProPlan
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.UserProfileState
@@ -46,8 +50,24 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     val profile: StateFlow<UserProfileState> = prefs.profile
     val theme: StateFlow<ThemeState> = prefs.theme
     val privacy: StateFlow<PrivacyNetworkState> = prefs.privacy
+    val proState: StateFlow<ProEntitlementState> = prefs.pro
     val diagnostics: StateFlow<TransportDiagnostics> = repo.diagnostics
     val screenshotAlert: StateFlow<Boolean> = repo.screenshotAlert
+
+    private val _showProDialog = MutableStateFlow(false)
+    val showProDialog: StateFlow<Boolean> = _showProDialog.asStateFlow()
+
+    private val _darajaLive = MutableStateFlow(false)
+    val darajaLive: StateFlow<Boolean> = _darajaLive.asStateFlow()
+
+    private val _currentPaymentOrder = MutableStateFlow<PaymentOrderInfo?>(null)
+    val currentPaymentOrder: StateFlow<PaymentOrderInfo?> = _currentPaymentOrder.asStateFlow()
+
+    private val _paymentBusy = MutableStateFlow(false)
+    val paymentBusy: StateFlow<Boolean> = _paymentBusy.asStateFlow()
+
+    private val _paymentStatusMessage = MutableStateFlow<String?>(null)
+    val paymentStatusMessage: StateFlow<String?> = _paymentStatusMessage.asStateFlow()
 
     val contacts: StateFlow<List<ContactEntity>> = repo.observeContacts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -306,6 +326,67 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearToast() {
         _toastMessage.value = null
+    }
+
+    fun setShowProDialog(show: Boolean) {
+        _showProDialog.value = show
+        if (show) {
+            viewModelScope.launch {
+                _darajaLive.value = repo.billing.refreshFromServer(repo.myRecipientHash())
+            }
+        }
+    }
+
+    fun createPaymentOrder(plan: ProPlan, method: PaymentMethodOption, amountKes: Int, phone: String) {
+        viewModelScope.launch {
+            _paymentBusy.value = true
+            _paymentStatusMessage.value = null
+            repo.billing.createOrder(repo.myRecipientHash(), plan, method, amountKes, phone)
+                .onSuccess { order ->
+                    _currentPaymentOrder.value = order
+                    _paymentStatusMessage.value = order.instruction
+                }
+                .onFailure { err ->
+                    _paymentStatusMessage.value = err.message ?: "Payment order failed"
+                }
+            _paymentBusy.value = false
+        }
+    }
+
+    fun confirmPaymentReference(order: PaymentOrderInfo, rawProof: String) {
+        viewModelScope.launch {
+            _paymentBusy.value = true
+            repo.billing.confirmReference(repo.myRecipientHash(), order, rawProof)
+                .onSuccess { ent ->
+                    _currentPaymentOrder.value = order.copy(status = "confirmed")
+                    _paymentStatusMessage.value = "Verified! ${ent.planLabel} unlocked (${ent.passToken})."
+                    showToast("${ent.planLabel} unlocked!")
+                }
+                .onFailure { err ->
+                    _paymentStatusMessage.value = err.message ?: "Verification failed"
+                }
+            _paymentBusy.value = false
+        }
+    }
+
+    fun activateSandboxPass(plan: ProPlan) {
+        viewModelScope.launch {
+            _paymentBusy.value = true
+            val ent = repo.billing.activateSandboxPass(repo.myRecipientHash(), plan)
+            _paymentBusy.value = false
+            _paymentStatusMessage.value = "QA Sandbox ${ent.planLabel} enabled (${ent.passToken})."
+            showToast("QA Sandbox Pro activated")
+        }
+    }
+
+    fun resetProPass() {
+        repo.billing.clearPro()
+        _currentPaymentOrder.value = null
+        _paymentStatusMessage.value = "Reverted to Free Core tier."
+    }
+
+    fun notifyMessage(msg: String) {
+        showToast(msg)
     }
 
     private fun showToast(msg: String) {

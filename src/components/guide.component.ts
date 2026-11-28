@@ -79,18 +79,37 @@ import { StoreService } from '../services/store.service';
             </div>
           </section>
 
-          <!-- Native Android App Callout -->
-          <section class="bg-dark-bg/80 p-5 rounded-xl border border-dark-input flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h4 class="text-white font-bold text-sm">Get the Native Java + Kotlin Android App</h4>
-              <p class="text-xs text-gray-400 mt-1">
-                Supports Android 5.0–16 with SQLCipher encrypted database, Hardware Keystore, NSD LAN Wi-Fi P2P, BLE Mesh, FLAG_SECURE, and Incognito Keyboard—interoperable with this web app.
-              </p>
+          <!-- Native Android App + Pro + Developer Links -->
+          <section class="bg-dark-bg/80 p-5 rounded-xl border border-dark-input space-y-4">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h4 class="text-white font-bold text-sm">Download the Native Android App (Java + Kotlin)</h4>
+                <p class="text-xs text-gray-400 mt-1">
+                  Supports Android 5.0–16 with SQLCipher encrypted database, Hardware Keystore, NSD LAN Wi-Fi P2P, BLE Mesh, FLAG_SECURE, and iLing Pro M-Pesa integration.
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button (click)="openPro.emit()" class="px-4 py-2 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black rounded-lg whitespace-nowrap">
+                  iLing Pro (M-Pesa)
+                </button>
+                <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+                   class="px-4 py-2 bg-state-success text-white text-xs font-bold rounded-lg whitespace-nowrap hover:opacity-90">
+                  Download App (Latest Release) ↗
+                </a>
+              </div>
             </div>
-            <a href="https://github.com/JasonMomanyi/iLing-Secure-Messaging/releases" target="_blank" rel="noopener noreferrer"
-               class="px-4 py-2 bg-state-success text-white text-xs font-bold rounded-lg whitespace-nowrap hover:opacity-90">
-              Android APK Releases ↗
-            </a>
+            <div class="pt-3 border-t border-dark-divider flex flex-wrap items-center gap-4 text-xs font-mono text-gray-400">
+              <span>Developer: <strong class="text-white">{{ store.premiumSvc.developer.name }}</strong></span>
+              <a [href]="store.premiumSvc.developer.websiteUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
+                {{ store.premiumSvc.developer.websiteDisplay }} ↗
+              </a>
+              <a [href]="store.premiumSvc.developer.discordProfileUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
+                Discord ({{ store.premiumSvc.developer.discordUserId }}) ↗
+              </a>
+              <a [href]="store.premiumSvc.developer.discordServerUrl" target="_blank" rel="noopener noreferrer" class="text-ephemeral-light hover:underline">
+                Discord Server ↗
+              </a>
+            </div>
           </section>
         </div>
 
@@ -107,10 +126,11 @@ import { StoreService } from '../services/store.service';
   `,
 })
 export class GuideComponent {
-  private store = inject(StoreService);
+  store = inject(StoreService);
   close = output<void>();
   startPairing = output<void>();
   openTransport = output<void>();
+  openPro = output<void>();
   copied = signal(false);
 
   async copyInvite() {

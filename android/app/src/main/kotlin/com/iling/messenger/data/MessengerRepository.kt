@@ -55,6 +55,7 @@ class MessengerRepository(
     private val appContext = context.applicationContext
     private val db = IlingDatabase.getInstance(appContext, keyVault)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val billing = PremiumBillingManager(preferences)
 
     @Volatile
     var identity: IdentityKeyPair = keyVault.getOrCreateIdentity()
@@ -559,9 +560,10 @@ class MessengerRepository(
 
     private fun startBackgroundLoops() {
         loopJob = scope.launch {
+            billing.refreshFromServer(identity.recipientHash)
             while (isActive) {
                 syncNow()
-                delay(2_500L)
+                delay(if (preferences.pro.value.isProActive) 1_200L else 2_800L)
             }
         }
         burnJob = scope.launch {

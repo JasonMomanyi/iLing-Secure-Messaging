@@ -1,4 +1,4 @@
-import { AfterViewChecked, Component, ElementRef, ViewChild, computed, inject, signal } from '@angular/core';
+import { AfterViewChecked, Component, ElementRef, ViewChild, computed, inject, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Contact, Message, StoreService } from '../services/store.service';
@@ -37,6 +37,11 @@ import { Contact, Message, StoreService } from '../services/store.service';
           </div>
 
           <div class="flex items-center gap-3">
+            @if (store.premiumSvc.isPro()) {
+              <button (click)="openPro.emit()" class="px-2 py-0.5 rounded bg-[#FACC15]/20 border border-[#FACC15]/40 text-[#FACC15] text-[10px] font-black">
+                PRO 1.2s
+              </button>
+            }
             @if (context.contact) {
               <button (click)="openSafetyVerify(context.contact)" [class.text-state-success]="context.contact.verified" [class.text-gray-400]="!context.contact.verified" class="hover:text-white text-xs font-bold border border-dark-input px-2.5 py-1 rounded-lg">
                 {{ context.contact.verified ? '✓ Verified' : 'Verify Keys' }}
@@ -97,12 +102,15 @@ import { Contact, Message, StoreService } from '../services/store.service';
         <!-- Composer -->
         <div class="p-3 bg-dark-bg flex-shrink-0">
           <div class="bg-dark-input rounded-xl flex items-center px-3 py-2 border border-dark-divider focus-within:border-ephemeral/60">
-            <select [(ngModel)]="expirySelection" class="bg-dark-surface text-xs text-gray-200 rounded px-2 py-1 mr-2 outline-none">
+            <select [ngModel]="expirySelection" (ngModelChange)="onExpiryChanged($event)" class="bg-dark-surface text-xs text-gray-200 rounded px-2 py-1 mr-2 outline-none">
+              <option value="5000">{{ store.premiumSvc.isPro() ? '5s Pro' : '5s (Pro 🔒)' }}</option>
+              <option value="10000">{{ store.premiumSvc.isPro() ? '10s Pro' : '10s (Pro 🔒)' }}</option>
               <option value="15000">15s</option>
               <option value="60000">1m</option>
               <option value="3600000">1h</option>
               <option value="86400000">1d</option>
               <option value="604800000">1w</option>
+              <option value="2592000000">{{ store.premiumSvc.isPro() ? '30d Pro' : '30d (Pro 🔒)' }}</option>
             </select>
             <input [(ngModel)]="messageText" (keydown.enter)="onEnter($event)" placeholder="Encrypted message to {{ context.name }}"
                    class="flex-1 bg-transparent text-gray-100 placeholder-gray-500 outline-none text-sm" autocomplete="off" spellcheck="false">
@@ -131,16 +139,28 @@ import { Contact, Message, StoreService } from '../services/store.service';
         </div>
       }
     } @else {
-      <div class="h-full flex flex-col items-center justify-center text-gray-400 bg-dark-bg p-8 text-center">
-        <div class="w-20 h-20 rounded-full bg-dark-surface flex items-center justify-center mb-4 border border-dark-input text-2xl font-bold text-ephemeral">iL</div>
-        <h3 class="text-lg font-bold text-gray-200 mb-1">No active secure channel</h3>
-        <p class="text-xs text-gray-400 max-w-sm">Pair a second device from the sidebar ("+ Pair Device") or select a contact/group to start encrypted 2-way communication.</p>
+      <div class="h-full flex flex-col items-center justify-center text-gray-400 bg-dark-bg p-8 text-center space-y-4">
+        <div class="w-20 h-20 rounded-full bg-dark-surface flex items-center justify-center border border-dark-input text-2xl font-bold text-ephemeral">iL</div>
+        <div>
+          <h3 class="text-lg font-bold text-gray-200 mb-1">No active secure channel</h3>
+          <p class="text-xs text-gray-400 max-w-sm">Pair a second device from the sidebar ("+ Pair Device") or select a contact/group to start encrypted 2-way communication.</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          <button (click)="openPro.emit()" class="px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black">
+            Upgrade to iLing Pro (M-Pesa / Card)
+          </button>
+          <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+             class="px-4 py-2 rounded-xl bg-[#23A559]/20 border border-[#23A559]/50 text-[#34D399] text-xs font-bold hover:bg-[#23A559]/30">
+            Download Android App ↗
+          </a>
+        </div>
       </div>
     }
   `,
 })
 export class ChatViewComponent implements AfterViewChecked {
   store = inject(StoreService);
+  openPro = output<void>();
   messageText = '';
   expirySelection = String(this.store.defaultExpiry());
   showPrivacyMismatch = signal(false);
@@ -201,6 +221,16 @@ export class ChatViewComponent implements AfterViewChecked {
     if (event.key === 'PrintScreen') {
       this.store.triggerScreenshotAlert();
     }
+  }
+
+  onExpiryChanged(val: string) {
+    const ms = parseInt(val, 10);
+    if ((ms === 5000 || ms === 10000 || ms === 2592000000) && !this.store.premiumSvc.isPro()) {
+      this.expirySelection = String(this.store.defaultExpiry());
+      this.openPro.emit();
+      return;
+    }
+    this.expirySelection = val;
   }
 
   send() {

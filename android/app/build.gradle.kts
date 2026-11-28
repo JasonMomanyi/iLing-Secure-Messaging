@@ -20,8 +20,8 @@ android {
         applicationId = "com.iling.messenger"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.4.0-native"
+        versionCode = 2
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

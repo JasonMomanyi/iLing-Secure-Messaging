@@ -5,11 +5,12 @@ import { ChatViewComponent } from './components/chat-view.component';
 import { SidebarComponent } from './components/sidebar.component';
 import { SettingsComponent } from './components/settings.component';
 import { GuideComponent } from './components/guide.component';
+import { ProWalletModalComponent } from './components/pro-wallet-modal.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, ChatViewComponent, SidebarComponent, SettingsComponent, GuideComponent],
+  imports: [CommonModule, ChatViewComponent, SidebarComponent, SettingsComponent, GuideComponent, ProWalletModalComponent],
   templateUrl: './app.component.html',
   styles: [],
 })
@@ -19,6 +20,7 @@ export class AppComponent {
 
   showSettings = false;
   showGuide = this.store.contacts().length === 0 && !this.store.pendingInviteUri();
+  showProModal = false;
 
   toggleSettings() {
     this.showSettings = !this.showSettings;
@@ -45,5 +47,10 @@ export class AppComponent {
   openTransportFromGuide() {
     this.showGuide = false;
     this.sidebar?.openTransportModal.set(true);
+  }
+
+  openProFromChild() {
+    this.showGuide = false;
+    this.showProModal = true;
   }
 }

@@ -80,6 +80,19 @@ data class PrivacyNetworkState(
     val guideDismissed: Boolean = false
 )
 
+data class ProEntitlementState(
+    val active: Boolean = false,
+    val planId: String = "free",
+    val planLabel: String = "Free Core",
+    val passToken: String = "",
+    val orderId: String = "",
+    val expiresAtMs: Long = 0L,
+    val sandbox: Boolean = false
+) {
+    val isProActive: Boolean
+        get() = active && expiresAtMs > System.currentTimeMillis()
+}
+
 class PreferencesRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("iling_prefs_v2", Context.MODE_PRIVATE)
@@ -92,6 +105,9 @@ class PreferencesRepository(context: Context) {
 
     private val _privacy = MutableStateFlow(loadPrivacy())
     val privacy: StateFlow<PrivacyNetworkState> = _privacy.asStateFlow()
+
+    private val _pro = MutableStateFlow(loadPro())
+    val pro: StateFlow<ProEntitlementState> = _pro.asStateFlow()
 
     fun updateProfile(transform: (UserProfileState) -> UserProfileState) {
         val next = transform(_profile.value)
@@ -129,6 +145,20 @@ class PreferencesRepository(context: Context) {
             .apply()
     }
 
+    fun updatePro(transform: (ProEntitlementState) -> ProEntitlementState) {
+        val next = transform(_pro.value)
+        _pro.value = next
+        prefs.edit()
+            .putBoolean("pro_active", next.active)
+            .putString("pro_plan_id", next.planId)
+            .putString("pro_plan_label", next.planLabel)
+            .putString("pro_pass_token", next.passToken)
+            .putString("pro_order_id", next.orderId)
+            .putLong("pro_expires_at", next.expiresAtMs)
+            .putBoolean("pro_sandbox", next.sandbox)
+            .apply()
+    }
+
     private fun loadProfile(): UserProfileState = UserProfileState(
         name = prefs.getString("profile_name", "Anonymous Operative") ?: "Anonymous Operative",
         handle = prefs.getString("profile_handle", "@operative") ?: "@operative",
@@ -154,6 +184,23 @@ class PreferencesRepository(context: Context) {
             transportMode = mode,
             relayUrl = prefs.getString("net_relay_url", "https://iling-secure-v1.pages.dev") ?: "https://iling-secure-v1.pages.dev",
             guideDismissed = prefs.getBoolean("guide_dismissed", false)
+        )
+    }
+
+    private fun loadPro(): ProEntitlementState {
+        val active = prefs.getBoolean("pro_active", false)
+        val expires = prefs.getLong("pro_expires_at", 0L)
+        if (!active || expires <= System.currentTimeMillis()) {
+            return ProEntitlementState()
+        }
+        return ProEntitlementState(
+            active = true,
+            planId = prefs.getString("pro_plan_id", "test_pass") ?: "test_pass",
+            planLabel = prefs.getString("pro_plan_label", "iLing Pro") ?: "iLing Pro",
+            passToken = prefs.getString("pro_pass_token", "") ?: "",
+            orderId = prefs.getString("pro_order_id", "") ?: "",
+            expiresAtMs = expires,
+            sandbox = prefs.getBoolean("pro_sandbox", false)
         )
     }
 }

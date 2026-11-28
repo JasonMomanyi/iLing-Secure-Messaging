@@ -51,6 +51,7 @@ import com.iling.messenger.ui.screens.ChatScreen
 import com.iling.messenger.ui.screens.ConversationsScreen
 import com.iling.messenger.ui.screens.CreateGroupDialog
 import com.iling.messenger.ui.screens.OnboardingGuideDialog
+import com.iling.messenger.ui.screens.ProWalletDialog
 import com.iling.messenger.ui.screens.SettingsScreen
 import com.iling.messenger.ui.screens.TransportNetworkDialog
 import com.iling.messenger.ui.screens.VerifySafetyNumberDialog
@@ -178,6 +179,7 @@ private fun LockGateScreen(onRetryUnlock: () -> Unit) {
 @Composable
 private fun IlingRootScreen(viewModel: IlingViewModel) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val proState by viewModel.proState.collectAsStateWithLifecycle()
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val privacy by viewModel.privacy.collectAsStateWithLifecycle()
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
@@ -187,6 +189,11 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val activePane by viewModel.activePane.collectAsStateWithLifecycle()
     val showGuide by viewModel.showGuide.collectAsStateWithLifecycle()
+    val showProDialog by viewModel.showProDialog.collectAsStateWithLifecycle()
+    val darajaLive by viewModel.darajaLive.collectAsStateWithLifecycle()
+    val currentPaymentOrder by viewModel.currentPaymentOrder.collectAsStateWithLifecycle()
+    val paymentBusy by viewModel.paymentBusy.collectAsStateWithLifecycle()
+    val paymentStatusMessage by viewModel.paymentStatusMessage.collectAsStateWithLifecycle()
     val showAddContact by viewModel.showAddContact.collectAsStateWithLifecycle()
     val pendingPairingUri by viewModel.pendingPairingUri.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroup.collectAsStateWithLifecycle()
@@ -224,6 +231,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     ConversationsScreen(
                         profile = profile,
+                        proState = proState,
                         contacts = contacts,
                         groups = groups,
                         activeContactHash = activeContactHash,
@@ -235,6 +243,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onOpenNewGroup = { viewModel.setShowCreateGroup(true) },
                         onOpenTransport = { viewModel.setShowTransportSheet(true) },
                         onOpenGuide = { viewModel.setShowGuide(true) },
+                        onOpenPro = { viewModel.setShowProDialog(true) },
                         onOpenSettings = viewModel::openSettings,
                         modifier = Modifier
                             .width(320.dp)
@@ -245,11 +254,13 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         if (activePane == ActivePane.SETTINGS) {
                             SettingsScreen(
                                 profile = profile,
+                                proState = proState,
                                 theme = theme,
                                 privacy = privacy,
                                 myFingerprint = viewModel.myFingerprint(),
                                 myRecipientHash = viewModel.myRecipientHash(),
                                 onBack = viewModel::backToList,
+                                onOpenPro = { viewModel.setShowProDialog(true) },
                                 onUpdateProfile = viewModel::updateProfile,
                                 onSelectAccent = viewModel::setAccent,
                                 onSelectDecoration = viewModel::setDecoration,
@@ -268,6 +279,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 conversation = activeConv,
                                 messages = messages,
                                 profile = profile,
+                                proState = proState,
                                 theme = theme,
                                 defaultBurnMs = privacy.defaultBurnMs,
                                 incognitoKeyboard = privacy.incognitoKeyboard,
@@ -279,7 +291,8 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 onSendMessage = viewModel::sendMessage,
                                 onBurnMessage = viewModel::burnMessage,
                                 onWipeAll = viewModel::wipeAll,
-                                onVerifyContact = { viewModel.openVerifyDialog(it) }
+                                onVerifyContact = { viewModel.openVerifyDialog(it) },
+                                onOpenPro = { viewModel.setShowProDialog(true) }
                             )
                         }
                     }
@@ -288,6 +301,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                 when (activePane) {
                     ActivePane.LIST -> ConversationsScreen(
                         profile = profile,
+                        proState = proState,
                         contacts = contacts,
                         groups = groups,
                         activeContactHash = activeContactHash,
@@ -299,12 +313,14 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onOpenNewGroup = { viewModel.setShowCreateGroup(true) },
                         onOpenTransport = { viewModel.setShowTransportSheet(true) },
                         onOpenGuide = { viewModel.setShowGuide(true) },
+                        onOpenPro = { viewModel.setShowProDialog(true) },
                         onOpenSettings = viewModel::openSettings
                     )
                     ActivePane.CHAT -> ChatScreen(
                         conversation = activeConv,
                         messages = messages,
                         profile = profile,
+                        proState = proState,
                         theme = theme,
                         defaultBurnMs = privacy.defaultBurnMs,
                         incognitoKeyboard = privacy.incognitoKeyboard,
@@ -316,15 +332,18 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onSendMessage = viewModel::sendMessage,
                         onBurnMessage = viewModel::burnMessage,
                         onWipeAll = viewModel::wipeAll,
-                        onVerifyContact = { viewModel.openVerifyDialog(it) }
+                        onVerifyContact = { viewModel.openVerifyDialog(it) },
+                        onOpenPro = { viewModel.setShowProDialog(true) }
                     )
                     ActivePane.SETTINGS -> SettingsScreen(
                         profile = profile,
+                        proState = proState,
                         theme = theme,
                         privacy = privacy,
                         myFingerprint = viewModel.myFingerprint(),
                         myRecipientHash = viewModel.myRecipientHash(),
                         onBack = viewModel::backToList,
+                        onOpenPro = { viewModel.setShowProDialog(true) },
                         onUpdateProfile = viewModel::updateProfile,
                         onSelectAccent = viewModel::setAccent,
                         onSelectDecoration = viewModel::setDecoration,
@@ -393,5 +412,21 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
 
     if (showGuide) {
         OnboardingGuideDialog(onClose = { viewModel.setShowGuide(false) })
+    }
+
+    if (showProDialog) {
+        ProWalletDialog(
+            proState = proState,
+            darajaLive = darajaLive,
+            currentOrder = currentPaymentOrder,
+            busy = paymentBusy,
+            statusMessage = paymentStatusMessage,
+            onCreateOrder = viewModel::createPaymentOrder,
+            onConfirmReference = viewModel::confirmPaymentReference,
+            onActivateSandbox = viewModel::activateSandboxPass,
+            onResetPro = viewModel::resetProPass,
+            onShowMessage = viewModel::notifyMessage,
+            onDismiss = { viewModel.setShowProDialog(false) }
+        )
     }
 }

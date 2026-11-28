@@ -18,6 +18,33 @@ import { StoreService, ThemeSettings } from '../services/store.service';
       </header>
 
       <div class="p-6 max-w-2xl mx-auto space-y-8 pb-24">
+        <!-- iLing Pro & M-Pesa Wallet -->
+        <section class="space-y-3">
+          <h3 class="text-[#38BDF8] font-semibold uppercase tracking-wider text-xs">iLing Pro &amp; Mobile Money Wallet</h3>
+          <div class="rounded-xl p-5 border border-[#0FA3E2]/40 bg-gradient-to-br from-[#0FA3E2]/15 via-dark-surface to-dark-bg space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-base font-bold text-white">
+                    {{ store.premiumSvc.isPro() ? store.premiumSvc.entitlement().planLabel : 'Upgrade to iLing Pro' }}
+                  </span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded"
+                        [ngClass]="store.premiumSvc.isPro() ? 'bg-[#23A559]/20 text-[#34D399]' : 'bg-[#FACC15]/20 text-[#FACC15]'">
+                    {{ store.premiumSvc.isPro() ? 'ACTIVE' : 'FROM 10 KES ($0.08)' }}
+                  </span>
+                </div>
+                <p class="text-xs text-gray-300 mt-1">
+                  Unlock 1.2s priority relay sync, 5s/10s Stealth Burn timers, 30-day Vault &amp; verified Pro crown.
+                  Direct M-Pesa test transfers route to <strong class="text-white font-mono">0794463828</strong> (+254 794 463 828).
+                </p>
+              </div>
+              <button (click)="openPro.emit()" class="px-4 py-2.5 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] text-xs font-black rounded-xl whitespace-nowrap">
+                {{ store.premiumSvc.isPro() ? 'Manage Pass & Funds' : 'Pay with M-Pesa / Card' }}
+              </button>
+            </div>
+          </div>
+        </section>
+
         <!-- Identity -->
         <section class="space-y-3">
           <h3 class="text-ephemeral font-semibold uppercase tracking-wider text-xs">My Cryptographic Identity</h3>
@@ -108,11 +135,52 @@ import { StoreService, ThemeSettings } from '../services/store.service';
                 <div class="text-xs text-gray-400">Default message lifetime for new messages</div>
               </div>
               <select [ngModel]="store.defaultExpiry()" (ngModelChange)="store.defaultExpiry.set(+$event)" class="bg-dark-bg border border-dark-input rounded px-2 py-1 text-sm">
+                @if (store.premiumSvc.isPro()) {
+                  <option [ngValue]="5000">5 Seconds (Pro)</option>
+                  <option [ngValue]="10000">10 Seconds (Pro)</option>
+                }
                 <option [ngValue]="60000">1 Minute</option>
                 <option [ngValue]="3600000">1 Hour</option>
                 <option [ngValue]="86400000">1 Day</option>
                 <option [ngValue]="604800000">1 Week</option>
+                @if (store.premiumSvc.isPro()) {
+                  <option [ngValue]="2592000000">30 Days (Pro Vault)</option>
+                }
               </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Developer Details & App Download -->
+        <section class="space-y-3">
+          <h3 class="text-ephemeral font-semibold uppercase tracking-wider text-xs">Developer &amp; App Releases</h3>
+          <div class="bg-dark-surface rounded-xl p-5 border border-dark-input space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-sm font-bold text-white">{{ store.premiumSvc.developer.name }}</div>
+                <div class="text-xs text-gray-400">Creator of iLing Secure Messaging</div>
+              </div>
+              <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
+                 class="px-3.5 py-2 rounded-lg bg-[#23A559] hover:opacity-90 text-white text-xs font-bold">
+                Download Android APK ↗
+              </a>
+            </div>
+            <div class="grid sm:grid-cols-3 gap-2 pt-2 border-t border-dark-divider text-xs">
+              <a [href]="store.premiumSvc.developer.websiteUrl" target="_blank" rel="noopener noreferrer"
+                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
+                <div class="text-[10px] text-gray-500 uppercase font-bold">Website</div>
+                <div class="font-mono text-ephemeral-light truncate">{{ store.premiumSvc.developer.websiteDisplay }}</div>
+              </a>
+              <a [href]="store.premiumSvc.developer.discordProfileUrl" target="_blank" rel="noopener noreferrer"
+                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
+                <div class="text-[10px] text-gray-500 uppercase font-bold">Discord Profile</div>
+                <div class="font-mono text-ephemeral-light truncate">ID: {{ store.premiumSvc.developer.discordUserId }}</div>
+              </a>
+              <a [href]="store.premiumSvc.developer.discordServerUrl" target="_blank" rel="noopener noreferrer"
+                 class="p-2.5 rounded-lg bg-dark-bg border border-dark-input hover:border-ephemeral text-gray-200 truncate">
+                <div class="text-[10px] text-gray-500 uppercase font-bold">Discord Server</div>
+                <div class="font-mono text-ephemeral-light truncate">discord.gg/TaSkJfsf57</div>
+              </a>
             </div>
           </div>
         </section>
@@ -122,6 +190,7 @@ import { StoreService, ThemeSettings } from '../services/store.service';
 })
 export class SettingsComponent {
   close = output<void>();
+  openPro = output<void>();
   store = inject(StoreService);
 
   backupPassphrase = '';

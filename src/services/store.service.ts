@@ -1,5 +1,6 @@
 import { Injectable, signal, computed, effect, inject } from '@angular/core';
 import { CryptoService, MessageKind, PeerIdentity } from './crypto.service';
+import { PremiumService } from './premium.service';
 import { TransportService, TransportMode } from './transport.service';
 
 export interface Message {
@@ -79,6 +80,7 @@ const STORAGE_PRIVACY = 'iling_privacy_v2';
 export class StoreService {
   private cryptoSvc = inject(CryptoService);
   readonly transportSvc = inject(TransportService);
+  readonly premiumSvc = inject(PremiumService);
 
   readonly mobileViewState = signal<'list' | 'chat'>('list');
   readonly activeContactId = signal<string | null>(null);
@@ -183,13 +185,14 @@ export class StoreService {
 
   private seenEnvelopeIds = new Set<string>();
   private retryOutbox: { envelope: any; localMsgId?: string; expiresAt: number }[] = [];
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.bootstrapIdentity();
     this.checkUrlInviteParam();
 
     setInterval(() => this.processDecay(), 1000);
-    setInterval(() => this.pollInbox(), 2500);
+    this.scheduleNextPoll();
 
     // Persist state cleanly
     effect(() => localStorage.setItem(STORAGE_MESSAGES, JSON.stringify(this.messages())));
@@ -232,7 +235,17 @@ export class StoreService {
     const id = await this.cryptoSvc.initialize();
     this.myFingerprint.set(id.fingerprint);
     this.myRecipientHash.set(id.recipientHash);
+    this.premiumSvc.refreshFromServer(id.recipientHash);
     this.pollInbox();
+  }
+
+  private scheduleNextPoll() {
+    if (this.pollTimer !== null) clearTimeout(this.pollTimer);
+    const delayMs = this.premiumSvc.isPro() ? 1200 : 3000;
+    this.pollTimer = setTimeout(async () => {
+      await this.pollInbox();
+      this.scheduleNextPoll();
+    }, delayMs);
   }
 
   private checkUrlInviteParam() {

@@ -3,6 +3,8 @@ package com.iling.messenger.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,8 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iling.messenger.data.AccentPreset
 import com.iling.messenger.data.DecorationPreset
+import com.iling.messenger.data.DeveloperInfo
 import com.iling.messenger.data.FontStyle
 import com.iling.messenger.data.PrivacyNetworkState
+import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.WallpaperPreset
@@ -63,11 +67,13 @@ import com.iling.messenger.ui.theme.IlingColors
 @Composable
 fun SettingsScreen(
     profile: UserProfileState,
+    proState: ProEntitlementState,
     theme: ThemeState,
     privacy: PrivacyNetworkState,
     myFingerprint: String,
     myRecipientHash: String,
     onBack: () -> Unit,
+    onOpenPro: () -> Unit,
     onUpdateProfile: (name: String, handle: String, status: String, colorHex: Long) -> Unit,
     onSelectAccent: (AccentPreset) -> Unit,
     onSelectDecoration: (DecorationPreset) -> Unit,
@@ -117,6 +123,34 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // iLing Pro & Mobile Money
+            SettingsSection("ILING PRO & WALLET", Color(0xFF38BDF8)) {
+                Text(
+                    text = if (proState.isProActive) {
+                        "${proState.planLabel} Active • Pass ${proState.passToken}"
+                    } else {
+                        "Upgrade for 1.2s priority sync, 5s/10s Stealth Burn & 30-day Vault. Direct M-Pesa test transfers route to 0794463828 (+254 794 463 828)."
+                    },
+                    color = IlingColors.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Button(
+                    onClick = onOpenPro,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFACC15),
+                        contentColor = Color(0xFF111827)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (proState.isProActive) "Manage Pro Pass & Add Funds" else "Upgrade with M-Pesa / Card / Crypto",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
             // Identity Section
             SettingsSection("MY IDENTITY", accent) {
                 OutlinedTextField(
@@ -342,8 +376,21 @@ fun SettingsScreen(
                 )
 
                 Text("DEFAULT BURN TIMER", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(60_000L to "1m", 3_600_000L to "1h", 86_400_000L to "1d", 604_800_000L to "1w").forEach { (ms, label) ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val burnChoices = buildList {
+                        if (proState.isProActive) {
+                            add(5_000L to "5s Pro")
+                            add(10_000L to "10s Pro")
+                        }
+                        add(60_000L to "1m")
+                        add(3_600_000L to "1h")
+                        add(86_400_000L to "1d")
+                        add(604_800_000L to "1w")
+                        if (proState.isProActive) {
+                            add(2_592_000_000L to "30d Pro")
+                        }
+                    }
+                    burnChoices.forEach { (ms, label) ->
                         val active = privacy.defaultBurnMs == ms
                         Surface(
                             onClick = { onChangeDefaultBurn(ms) },
@@ -367,8 +414,56 @@ fun SettingsScreen(
                 }
             }
 
+            // Developer & App Releases
+            SettingsSection("DEVELOPER & COMMUNITY", accent) {
+                Text(
+                    text = "${DeveloperInfo.NAME} • Creator of iLing Secure Messaging",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+                DeveloperLinkRow("Website", DeveloperInfo.WEBSITE_DISPLAY) {
+                    openExternalUrl(context, DeveloperInfo.WEBSITE_URL)
+                }
+                DeveloperLinkRow("Discord Profile", "ID: ${DeveloperInfo.DISCORD_USER_ID}") {
+                    openExternalUrl(context, DeveloperInfo.DISCORD_PROFILE_URL)
+                }
+                DeveloperLinkRow("Discord Server", DeveloperInfo.DISCORD_SERVER_URL) {
+                    openExternalUrl(context, DeveloperInfo.DISCORD_SERVER_URL)
+                }
+                OutlinedButton(
+                    onClick = { openExternalUrl(context, DeveloperInfo.LATEST_RELEASE_URL) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Check Latest GitHub Releases ↗", fontSize = 12.sp)
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun DeveloperLinkRow(label: String, value: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(IlingColors.DarkBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = IlingColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("$value ↗", color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }
 

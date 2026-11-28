@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.db.ContactEntity
@@ -79,11 +80,14 @@ import java.util.Date
 import java.util.Locale
 
 private val BURN_OPTIONS = listOf(
+    5_000L to "5 sec (Pro)",
+    10_000L to "10 sec (Pro)",
     15_000L to "15 sec",
     60_000L to "1 min",
     3_600_000L to "1 hour",
     86_400_000L to "1 day",
-    604_800_000L to "1 week"
+    604_800_000L to "1 week",
+    2_592_000_000L to "30 days (Pro)"
 )
 
 @Composable
@@ -91,6 +95,7 @@ fun ChatScreen(
     conversation: ActiveConversation?,
     messages: List<MessageEntity>,
     profile: UserProfileState,
+    proState: ProEntitlementState,
     theme: ThemeState,
     defaultBurnMs: Long,
     incognitoKeyboard: Boolean,
@@ -103,6 +108,7 @@ fun ChatScreen(
     onBurnMessage: (String) -> Unit,
     onWipeAll: () -> Unit,
     onVerifyContact: (ContactEntity) -> Unit,
+    onOpenPro: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -227,6 +233,21 @@ fun ChatScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (proState.isProActive) {
+                    Text(
+                        text = "PRO",
+                        color = Color(0xFF111827),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFFACC15))
+                            .clickable { onOpenPro() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
                 }
 
                 if (conversation is ActiveConversation.Direct) {
@@ -472,11 +493,17 @@ fun ChatScreen(
                         }
                         DropdownMenu(expanded = showBurnMenu, onDismissRequest = { showBurnMenu = false }) {
                             BURN_OPTIONS.forEach { (ms, label) ->
+                                val isProTimer = ms == 5_000L || ms == 10_000L || ms == 2_592_000_000L
+                                val locked = isProTimer && !proState.isProActive
                                 DropdownMenuItem(
-                                    text = { Text(label) },
+                                    text = { Text(if (locked) "$label 🔒" else label) },
                                     onClick = {
-                                        selectedBurnMs = ms
                                         showBurnMenu = false
+                                        if (locked) {
+                                            onOpenPro()
+                                        } else {
+                                            selectedBurnMs = ms
+                                        }
                                     }
                                 )
                             }

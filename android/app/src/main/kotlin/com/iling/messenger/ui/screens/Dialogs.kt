@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.iling.messenger.data.DeveloperInfo
 import com.iling.messenger.data.TransportDiagnostics
 import com.iling.messenger.data.db.ContactEntity
 import com.iling.messenger.security.PermissionMatrix
@@ -738,6 +740,49 @@ fun OnboardingGuideDialog(onClose: () -> Unit) {
                         title = "4. Enforced Ephemeral Burn & Screen Security",
                         body = "Every chat and group obeys strict self-destruct timers purged from encrypted SQLCipher storage. FLAG_SECURE, ScreenCaptureCallback alerts, and Incognito Keyboard flags protect data on-screen."
                     )
+                    GuideCard(
+                        title = "5. iLing Pro & Direct M-Pesa / Card Support",
+                        body = "Upgrade from 10 KES ($0.08) via Safaricom M-Pesa (test merchant 0794463828), Airtel Money, Visa/Mastercard, PayPal, or Crypto to unlock 1.2s priority sync and 5s/10s Stealth Burn."
+                    )
+                    val ctx = LocalContext.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(IlingColors.DarkBg)
+                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Developer: ${DeveloperInfo.NAME}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            "Website: ${DeveloperInfo.WEBSITE_DISPLAY}",
+                            color = accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.WEBSITE_URL))) }
+                            }
+                        )
+                        Text(
+                            "Discord Profile (ID ${DeveloperInfo.DISCORD_USER_ID}) ↗",
+                            color = accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.DISCORD_PROFILE_URL))) }
+                            }
+                        )
+                        Text(
+                            "Discord Server: ${DeveloperInfo.DISCORD_SERVER_URL} ↗",
+                            color = accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeveloperInfo.DISCORD_SERVER_URL))) }
+                            }
+                        )
+                    }
                 }
 
                 Box(

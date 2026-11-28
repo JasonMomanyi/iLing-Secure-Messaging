@@ -43,7 +43,7 @@
   <aside class="flex-col transition-transform duration-300 absolute inset-0 z-10 lg:relative lg:w-80 border-r border-dark-surface bg-dark-sidebar flex lg:translate-x-0"
          [class.translate-x-0]="store.mobileViewState() === 'list'"
          [class.-translate-x-full]="store.mobileViewState() === 'chat'">
-    <app-sidebar (openSettings)="toggleSettings()" (openGuide)="toggleGuide()"></app-sidebar>
+    <app-sidebar (openSettings)="toggleSettings()" (openGuide)="toggleGuide()" (openPro)="openProFromChild()"></app-sidebar>
   </aside>
 
   <!-- Main Content -->
@@ -51,13 +51,17 @@
         [class.translate-x-full]="store.mobileViewState() === 'list'"
         [class.translate-x-0]="store.mobileViewState() === 'chat'">
     @if (showSettings) {
-      <app-settings (close)="closeSettings()"></app-settings>
+      <app-settings (close)="closeSettings()" (openPro)="openProFromChild()"></app-settings>
     } @else {
-      <app-chat-view></app-chat-view>
+      <app-chat-view (openPro)="openProFromChild()"></app-chat-view>
     }
   </main>
 
   @if (showGuide) {
-    <app-guide (close)="toggleGuide()" (startPairing)="openPairFromGuide()" (openTransport)="openTransportFromGuide()"></app-guide>
+    <app-guide (close)="toggleGuide()" (startPairing)="openPairFromGuide()" (openTransport)="openTransportFromGuide()" (openPro)="openProFromChild()"></app-guide>
+  }
+
+  @if (showProModal) {
+    <app-pro-wallet-modal (close)="showProModal = false"></app-pro-wallet-modal>
   }
 </div>
