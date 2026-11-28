@@ -557,7 +557,7 @@ fun ConversationsScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "iLing Native v2.5 • X25519 + Ed25519 + AES-GCM",
+                text = "iLing Native v2.6 • X25519 + Ed25519 + AES-GCM",
                 color = IlingColors.TextMuted.copy(alpha = 0.7f),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace

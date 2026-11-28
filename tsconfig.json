@@ -1,7 +1,8 @@
 {
   "compileOnSave": false,
   "exclude": [
-    "functions"
+    "functions",
+    "sdk"
   ],
   "compilerOptions": {
     "baseUrl": "./",
