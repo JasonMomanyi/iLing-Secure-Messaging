@@ -56,6 +56,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="iling" android:host="v1" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="iling-secure-v1.pages.dev" android:pathPrefix="/" />
+            </intent-filter>
         </activity>
 
         <service

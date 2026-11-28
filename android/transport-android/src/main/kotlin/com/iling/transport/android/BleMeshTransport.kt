@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
@@ -47,6 +48,7 @@ class BleMeshTransport(
     companion object {
         val SERVICE_UUID: UUID = UUID.fromString("7a610001-694c-496e-6700-000000000001")
         val CHAR_UUID: UUID = UUID.fromString("7a610002-694c-496e-6700-000000000001")
+        val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val CHUNK_PAYLOAD_BYTES = 16
         private const val MAX_HOPS = 4
     }
@@ -57,12 +59,14 @@ class BleMeshTransport(
         get() = bluetoothManager?.adapter
 
     private val discoveredDevices = ConcurrentHashMap<String, BluetoothDevice>()
+    private val subscribedCentrals = ConcurrentHashMap<String, BluetoothDevice>()
     private val reassemblyBuffers = ConcurrentHashMap<String, ByteArrayOutputStream>()
     private val inboundQueue = ConcurrentLinkedQueue<SealedEnvelope>()
     private val relayOutbox = ConcurrentLinkedQueue<ByteArray>()
     private val deduplicator = PacketDeduplicator(512, MAX_HOPS)
 
     private var gattServer: BluetoothGattServer? = null
+    private var meshCharacteristic: BluetoothGattCharacteristic? = null
     private var scanCallback: ScanCallback? = null
     private var advertiseCallback: AdvertiseCallback? = null
 
@@ -108,9 +112,11 @@ class BleMeshTransport(
         }
         runCatching { gattServer?.close() }
         gattServer = null
+        meshCharacteristic = null
         scanCallback = null
         advertiseCallback = null
         discoveredDevices.clear()
+        subscribedCentrals.clear()
         reassemblyBuffers.clear()
         lastStatusDetail = "Stopped"
     }
@@ -118,7 +124,7 @@ class BleMeshTransport(
     override fun isRunning(): Boolean = running
 
     override fun sendEnvelope(envelope: SealedEnvelope): Boolean {
-        if (!running || discoveredDevices.isEmpty()) {
+        if (!running || (discoveredDevices.isEmpty() && subscribedCentrals.isEmpty())) {
             return false
         }
         val frame = ProtocolCodec.encodeMeshFrame(0, envelope)
@@ -127,7 +133,7 @@ class BleMeshTransport(
 
     override fun fetchInbound(recipientHash: String): List<SealedEnvelope> {
         // Opportunistically forward queued relay hops to newly discovered peers
-        while (running && discoveredDevices.isNotEmpty()) {
+        while (running && (discoveredDevices.isNotEmpty() || subscribedCentrals.isNotEmpty())) {
             val relayFrame = relayOutbox.poll() ?: break
             broadcastRawFrame(relayFrame)
         }
@@ -146,6 +152,36 @@ class BleMeshTransport(
 
     private fun startGattServer(manager: BluetoothManager) {
         val cb = object : BluetoothGattServerCallback() {
+            override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    subscribedCentrals.remove(device.address)
+                    reassemblyBuffers.remove(device.address)
+                }
+            }
+
+            override fun onDescriptorWriteRequest(
+                device: BluetoothDevice,
+                requestId: Int,
+                descriptor: BluetoothGattDescriptor,
+                preparedWrite: Boolean,
+                responseNeeded: Boolean,
+                offset: Int,
+                value: ByteArray?
+            ) {
+                if (descriptor.uuid == CCCD_UUID && value != null) {
+                    val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
+                        value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
+                    if (enabled) {
+                        subscribedCentrals[device.address] = device
+                    } else {
+                        subscribedCentrals.remove(device.address)
+                    }
+                }
+                if (responseNeeded) {
+                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                }
+            }
+
             override fun onCharacteristicWriteRequest(
                 device: BluetoothDevice,
                 requestId: Int,
@@ -168,11 +204,19 @@ class BleMeshTransport(
             val service = BluetoothGattService(SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
             val charac = BluetoothGattCharacteristic(
                 CHAR_UUID,
-                BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+                BluetoothGattCharacteristic.PROPERTY_WRITE or
+                    BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or
+                    BluetoothGattCharacteristic.PROPERTY_NOTIFY,
                 BluetoothGattCharacteristic.PERMISSION_WRITE
             )
+            val cccd = BluetoothGattDescriptor(
+                CCCD_UUID,
+                BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE
+            )
+            charac.addDescriptor(cccd)
             service.addCharacteristic(charac)
             server?.addService(service)
+            meshCharacteristic = charac
             gattServer = server
         }
     }
@@ -204,9 +248,28 @@ class BleMeshTransport(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun broadcastRawFrame(frame: ByteArray): Boolean {
         var sentAny = false
         val chunks = chunkFrame(frame)
+        val server = gattServer
+        val charac = meshCharacteristic
+        if (server != null && charac != null && subscribedCentrals.isNotEmpty()) {
+            for (central in subscribedCentrals.values) {
+                runCatching {
+                    for (chunk in chunks) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            server.notifyCharacteristicChanged(central, charac, false, chunk)
+                        } else {
+                            charac.value = chunk
+                            server.notifyCharacteristicChanged(central, charac, false)
+                        }
+                        Thread.sleep(15)
+                    }
+                    sentAny = true
+                }
+            }
+        }
         for (device in discoveredDevices.values) {
             runCatching {
                 writeChunksToPeer(device, chunks)

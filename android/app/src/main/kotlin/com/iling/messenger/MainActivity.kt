@@ -109,9 +109,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
-        val data = intent?.dataString ?: return
+        val uri = intent?.data ?: return
+        val data = uri.toString()
         if (data.startsWith("iling://v1/pair")) {
             viewModel.handleIncomingPairingUri(data)
+        } else if (uri.host == "iling-secure-v1.pages.dev") {
+            val nested = uri.getQueryParameter("pair")
+            if (!nested.isNullOrBlank()) {
+                viewModel.handleIncomingPairingUri(nested)
+            }
         }
     }
 

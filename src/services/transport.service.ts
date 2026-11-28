@@ -94,7 +94,32 @@ export class TransportService {
       const charac = await service.getCharacteristic(ILING_BLE_CHAR_UUID);
       this.bleChar = charac;
       this.bleDeviceName.set(device.name || 'iLing BLE Peer');
-      this.bleStatus.set(`Connected via BLE GATT to ${this.bleDeviceName()}`);
+
+      // Subscribe to GATT Notifications for 2-way Android -> Web Bluetooth reception
+      if (charac.startNotifications) {
+        let rxChunks: number[] = [];
+        charac.addEventListener('characteristicvaluechanged', (ev: any) => {
+          const dv: DataView | undefined = ev?.target?.value;
+          if (!dv || dv.byteLength < 4) return;
+          const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+          const isLast = (bytes[0] & 0x01) !== 0;
+          const seq = ((bytes[1] & 0xff) << 8) | (bytes[2] & 0xff);
+          if (seq === 0) rxChunks = [];
+          for (let i = 3; i < bytes.length; i++) rxChunks.push(bytes[i]);
+          if (!isLast) return;
+          try {
+            const frame = this.crypto.decodeMeshFrame(new Uint8Array(rxChunks));
+            rxChunks = [];
+            this.localInboundBuffer.push(frame.envelope);
+            this.bleStatus.set(`Received BLE packet from ${this.bleDeviceName()}`);
+          } catch {
+            rxChunks = [];
+          }
+        });
+        await charac.startNotifications();
+      }
+
+      this.bleStatus.set(`2-Way BLE GATT connected to ${this.bleDeviceName()}`);
       device.addEventListener('gattserverdisconnected', () => {
         this.bleChar = null;
         this.bleDeviceName.set('');

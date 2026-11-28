@@ -105,6 +105,7 @@ export class StoreService {
   readonly pendingInviteUri = signal<string | null>(null);
   readonly myFingerprint = signal<string>('');
   readonly myRecipientHash = signal<string>('');
+  readonly nowMs = signal<number>(Date.now());
 
   readonly theme = signal<ThemeSettings>(
     this.loadJson<ThemeSettings>(STORAGE_THEME, {
@@ -181,6 +182,7 @@ export class StoreService {
   });
 
   private seenEnvelopeIds = new Set<string>();
+  private retryOutbox: { envelope: any; localMsgId?: string; expiresAt: number }[] = [];
 
   constructor() {
     this.bootstrapIdentity();
@@ -496,12 +498,31 @@ export class StoreService {
       expiryMs
     );
     const ok = await this.transportSvc.sendEnvelope(mode, env);
-    if (ok) this.updateMessageStatus(msgId, 'sent');
+    if (ok) {
+      this.updateMessageStatus(msgId, 'sent');
+    } else {
+      this.retryOutbox.push({ envelope: env, localMsgId: msgId, expiresAt: now + expiryMs });
+    }
   }
 
   async pollInbox() {
-    const myHash = this.myRecipientHash() || (await this.cryptoSvc.getRecipientHash());
     const mode = this.activeTransport();
+    const now = Date.now();
+    if (this.retryOutbox.length > 0) {
+      const stillPending: typeof this.retryOutbox = [];
+      for (const item of this.retryOutbox) {
+        if (item.expiresAt <= now) continue;
+        const ok = await this.transportSvc.sendEnvelope(mode, item.envelope);
+        if (ok && item.localMsgId) {
+          this.updateMessageStatus(item.localMsgId, 'sent');
+        } else if (!ok) {
+          stillPending.push(item);
+        }
+      }
+      this.retryOutbox = stillPending;
+    }
+
+    const myHash = this.myRecipientHash() || (await this.cryptoSvc.getRecipientHash());
     const inbound = await this.transportSvc.pollInbound(mode, myHash);
 
     for (const env of inbound) {
@@ -725,6 +746,7 @@ export class StoreService {
 
   private processDecay() {
     const now = Date.now();
+    this.nowMs.set(now);
     const cur = this.messages();
     const next = cur.filter((m) => m.expiresAt > now);
     if (next.length !== cur.length) {

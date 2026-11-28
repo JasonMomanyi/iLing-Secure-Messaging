@@ -62,6 +62,7 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/iling-release.jks"
             echo "ILING_KEYSTORE_PATH=${RUNNER_TEMP}/iling-release.jks" >> "$GITHUB_ENV"
+            echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
           fi
 
       - name: Build Debug & Release APKs
@@ -85,11 +86,12 @@ jobs:
           path: release-artifacts/*
 
       - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_RELEASE_KEYSTORE == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             release-artifacts/iLing-release.apk
             release-artifacts/iLing-debug.apk
             release-artifacts/SHA256SUMS.txt
+          overwrite_files: false
           generate_release_notes: true

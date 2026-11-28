@@ -19,6 +19,17 @@ class ProtocolCodecTest {
         assertEquals("@alice", parsed.getHandle());
         assertEquals(alice.toPeerIdentity(), parsed.getPeerIdentity());
         assertEquals("http://192.168.1.10:8787", parsed.getEndpointHint());
+
+        String webInvite = PairingUriCodec.encodeShareUrl(
+                "https://iling-secure-v1.pages.dev",
+                "Alice Chen",
+                "@alice",
+                alice.toPeerIdentity(),
+                "https://iling-secure-v1.pages.dev"
+        );
+        PairingUriCodec.PairingBundle parsedWeb = PairingUriCodec.parse(webInvite);
+        assertEquals("Alice Chen", parsedWeb.getAlias());
+        assertEquals(alice.toPeerIdentity(), parsedWeb.getPeerIdentity());
     }
 
     @Test

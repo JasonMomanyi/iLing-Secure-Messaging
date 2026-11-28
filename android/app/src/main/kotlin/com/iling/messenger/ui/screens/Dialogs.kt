@@ -273,22 +273,27 @@ fun AddContactDialog(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
+                            val webInviteUrl = "https://iling-secure-v1.pages.dev/?pair=" +
+                                java.net.URLEncoder.encode(myPairingUri, "UTF-8")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { copyToClipboard(context, "iLing Pair Link", myPairingUri) }) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Copy Link", fontSize = 12.sp)
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("iling://", fontSize = 11.sp)
+                                }
+                                OutlinedButton(onClick = { copyToClipboard(context, "iLing Web Invite", webInviteUrl) }) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Web Link", fontSize = 11.sp)
                                 }
                                 Button(onClick = {
                                     val share = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, myPairingUri)
+                                        putExtra(Intent.EXTRA_TEXT, webInviteUrl)
                                     }
-                                    context.startActivity(Intent.createChooser(share, "Share iLing Pairing Link"))
+                                    context.startActivity(Intent.createChooser(share, "Share iLing Invite"))
                                 }) {
-                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Share", fontSize = 12.sp)
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                                 }
                             }
                         }

@@ -224,14 +224,14 @@ export class ChatViewComponent implements AfterViewChecked {
   }
 
   calculateOpacity(msg: Message): number {
-    const left = msg.expiresAt - Date.now();
+    const left = msg.expiresAt - this.store.nowMs();
     if (left <= 0) return 0;
     const ratio = left / msg.expiryDuration;
     return ratio < 0.2 ? Math.max(0.25, ratio * 5) : 1;
   }
 
   calculateTimeRemaining(msg: Message): string {
-    const left = Math.max(0, msg.expiresAt - Date.now());
+    const left = Math.max(0, msg.expiresAt - this.store.nowMs());
     if (left > 3600000) return `${Math.ceil(left / 3600000)}h`;
     if (left > 60000) return `${Math.ceil(left / 60000)}m`;
     return `${Math.ceil(left / 1000)}s`;

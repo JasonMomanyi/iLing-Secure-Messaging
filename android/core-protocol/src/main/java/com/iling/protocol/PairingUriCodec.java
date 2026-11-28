@@ -48,13 +48,38 @@ public final class PairingUriCodec {
         return sb.toString();
     }
 
+    public static String encodeShareUrl(
+            String webBaseUrl,
+            String alias,
+            String handle,
+            PeerIdentity identity,
+            String endpointHint
+    ) {
+        String base = (webBaseUrl == null || webBaseUrl.isBlank())
+                ? "https://iling-secure-v1.pages.dev"
+                : webBaseUrl.trim().replaceAll("/+$", "");
+        return base + "/?pair=" + urlEncode(encode(alias, handle, identity, endpointHint));
+    }
+
     public static PairingBundle parse(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Empty pairing code");
         }
         String trimmed = raw.trim();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            int q = trimmed.indexOf('?');
+            if (q >= 0) {
+                for (String pair : trimmed.substring(q + 1).split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0 && "pair".equals(urlDecode(pair.substring(0, eq)))) {
+                        trimmed = urlDecode(pair.substring(eq + 1)).trim();
+                        break;
+                    }
+                }
+            }
+        }
         if (!trimmed.startsWith(SCHEME_PREFIX)) {
-            throw new IllegalArgumentException("Expected iling://v1/pair URI");
+            throw new IllegalArgumentException("Expected iling://v1/pair URI or ?pair= invite link");
         }
         String query = trimmed.substring(SCHEME_PREFIX.length());
         Map<String, String> params = new LinkedHashMap<>();
