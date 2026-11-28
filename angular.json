@@ -19,6 +19,10 @@
             "browser": "main.ts",
             "index": "index.html",
             "tsConfig": "tsconfig.json",
+            "allowedCommonJsDependencies": [
+              "jsqr",
+              "qrcode"
+            ],
             "styles": [
               "src/styles.css"
             ]

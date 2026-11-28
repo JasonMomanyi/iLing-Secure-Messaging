@@ -1,33 +1,34 @@
-
 import { Injectable, signal, computed, effect, inject } from '@angular/core';
-import { CryptoService } from './crypto.service';
-import { TransportService } from './transport.service';
-
+import { CryptoService, MessageKind, PeerIdentity } from './crypto.service';
+import { TransportService, TransportMode } from './transport.service';
 
 export interface Message {
   id: string;
-  senderId: string; // 'me', 'other', or 'system'
-  serverId?: string; // If belongs to a group
-  text: string; // Decrypted content for display
-  encryptedData?: string; // Stored encrypted
-  iv?: string;
-  sessionKey?: string; // Stored for demo purposes (would be encrypted with RSA in prod)
+  conversationId: string;
+  isGroup: boolean;
+  senderId: string; // 'me', 'system', or sender recipientHash
+  senderAlias: string;
+  text: string;
   timestamp: number;
-  expiryDuration: number; // ms
+  expiryDuration: number;
   expiresAt: number;
   status: 'queued' | 'sent' | 'delivered' | 'read' | 'expired';
   isBurned: boolean;
 }
 
 export interface Contact {
-  id: string;
+  id: string; // recipientHash
   name: string;
+  handle: string;
   avatarInitials: string;
   lastMessage: string;
   lastMessageTime: number;
   status: 'online' | 'offline';
+  x25519PublicBase64: string;
+  ed25519PublicBase64: string;
   publicKeyFingerprint: string;
   verified: boolean;
+  endpointHint?: string;
 }
 
 export interface Server {
@@ -35,8 +36,8 @@ export interface Server {
   name: string;
   initials: string;
   ownerId: string;
-  memberIds: string[]; // Added: List of contact IDs in this group
-  adminBurnLimit: number; // Maximum allowed expiry in ms
+  memberIds: string[]; // contact recipientHashes
+  adminBurnLimit: number;
   color: string;
   lastMessage?: string;
   lastMessageTime?: number;
@@ -46,96 +47,111 @@ export interface UserProfile {
   name: string;
   handle: string;
   status: string;
-  avatarColor: string; // Tailwind class
-  avatarImage?: string; // Base64 data URL
+  avatarColor: string;
+  avatarImage?: string;
 }
 
 export interface ThemeSettings {
   primaryColor: 'purple' | 'blue' | 'emerald' | 'rose' | 'amber';
   font: 'font-sans' | 'font-serif' | 'font-mono';
-  wallpaper: string; // CSS class string
+  wallpaper: string;
   decoration: 'none' | 'spider-web' | 'butterflies' | 'hearts' | 'music' | 'party' | 'genius' | 'matrix';
 }
-
-export type ConnectionStatus = 'online' | 'mesh' | 'offline';
-export type TransportMode = 'internet' | 'bluetooth' | 'audio' | 'lora' | 'satellite';
 
 export interface TransportOption {
   id: TransportMode;
   name: string;
-  icon: string; // simplistic key for logic
+  icon: 'globe' | 'bluetooth' | 'audio';
   description: string;
   range: string;
-  latency: number;
 }
 
+const STORAGE_CONTACTS = 'iling_contacts_v2';
+const STORAGE_GROUPS = 'iling_groups_v2';
+const STORAGE_MESSAGES = 'iling_messages_v2';
+const STORAGE_PROFILE = 'iling_profile_v2';
+const STORAGE_THEME = 'iling_theme_v2';
+const STORAGE_PRIVACY = 'iling_privacy_v2';
+
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class StoreService {
   private cryptoSvc = inject(CryptoService);
-  private transportSvc = inject(TransportService);
+  readonly transportSvc = inject(TransportService);
 
-
-  // Mobile UI State
   readonly mobileViewState = signal<'list' | 'chat'>('list');
-
-  // State Signals
   readonly activeContactId = signal<string | null>(null);
   readonly activeServerId = signal<string | null>(null);
 
-  readonly messages = signal<Message[]>([]);
+  readonly messages = signal<Message[]>(this.loadJson<Message[]>(STORAGE_MESSAGES, []));
+  readonly contacts = signal<Contact[]>(this.loadJson<Contact[]>(STORAGE_CONTACTS, []));
+  readonly servers = signal<Server[]>(this.loadJson<Server[]>(STORAGE_GROUPS, []));
 
-  readonly contacts = signal<Contact[]>([
-    { id: '1', name: 'Alice Chen', avatarInitials: 'AC', lastMessage: 'See you in 5 mins', lastMessageTime: Date.now() - 60000, status: 'online', publicKeyFingerprint: 'A1B2 C3D4 E5F6', verified: true },
-    { id: '2', name: 'Bob Smith', avatarInitials: 'BS', lastMessage: 'Did you get the file?', lastMessageTime: Date.now() - 3600000, status: 'offline', publicKeyFingerprint: '9988 7766 5544', verified: false },
-    { id: '3', name: 'Ghost Protocol', avatarInitials: 'GP', lastMessage: '', lastMessageTime: 0, status: 'online', publicKeyFingerprint: 'UNKNOWN IDENTITY', verified: false }
-  ]);
+  readonly userProfile = signal<UserProfile>(
+    this.loadJson<UserProfile>(STORAGE_PROFILE, {
+      name: 'Anonymous Operative',
+      handle: '@operative',
+      status: 'Online',
+      avatarColor: 'bg-ephemeral',
+    })
+  );
 
-  readonly servers = signal<Server[]>([
-    { id: 's1', name: 'Ops Center', initials: 'OC', ownerId: 'system', memberIds: ['1', '2'], adminBurnLimit: 3600000, color: 'bg-indigo-600', lastMessage: 'Briefing started', lastMessageTime: Date.now() - 7200000 }
-  ]);
-
-  // User Profile State
-  readonly userProfile = signal<UserProfile>({
-    name: 'Anonymous User',
-    handle: '@operative',
-    status: 'Online',
-    avatarColor: 'bg-ephemeral'
-  });
-
-  // Settings
-  readonly defaultExpiry = signal<number>(60 * 60 * 1000); // 1 hour default
-  readonly autoDeleteEnabled = signal<boolean>(true);
+  readonly defaultExpiry = signal<number>(this.loadPrivacySetting('defaultExpiry', 3600000));
+  readonly incognitoKeyboard = signal<boolean>(this.loadPrivacySetting('incognitoKeyboard', true));
+  readonly screenSecurityBlur = signal<boolean>(this.loadPrivacySetting('screenSecurityBlur', true));
+  readonly windowBlurred = signal<boolean>(false);
   readonly screenshotAlert = signal<boolean>(false);
+  readonly pendingInviteUri = signal<string | null>(null);
+  readonly myFingerprint = signal<string>('');
+  readonly myRecipientHash = signal<string>('');
 
-  // Theme State
-  readonly theme = signal<ThemeSettings>({
-    primaryColor: 'purple',
-    font: 'font-sans',
-    wallpaper: 'bg-dark-bg',
-    decoration: 'none'
-  });
+  readonly theme = signal<ThemeSettings>(
+    this.loadJson<ThemeSettings>(STORAGE_THEME, {
+      primaryColor: 'purple',
+      font: 'font-sans',
+      wallpaper: 'bg-dark-bg',
+      decoration: 'none',
+    })
+  );
 
-  // Network State
-  readonly connectionStatus = signal<ConnectionStatus>('online');
-  readonly activeTransport = signal<TransportMode>('internet');
+  readonly activeTransport = signal<TransportMode>(
+    (localStorage.getItem('iling_transport_v2') as TransportMode) || 'internet'
+  );
+  readonly connectionStatus = computed<'online' | 'mesh'>(() =>
+    this.activeTransport() === 'internet' ? 'online' : 'mesh'
+  );
 
   readonly transportOptions: TransportOption[] = [
-    { id: 'internet', name: 'Web Relay (HTTPS)', icon: 'globe', description: 'Standard encrypted web socket connection.', range: 'Global', latency: 800 },
-    { id: 'bluetooth', name: 'Bluetooth LE Mesh', icon: 'bluetooth', description: 'Short-range ad-hoc mesh. Offline.', range: '~100m', latency: 3000 },
-    { id: 'audio', name: 'Audio Modem', icon: 'audio', description: 'Ultrasonic data transfer. Air-gapped.', range: 'Audible', latency: 6000 },
-    { id: 'lora', name: 'LoRa / GPS Beacon', icon: 'radio', description: 'Long-range low-power radio. Low bandwidth.', range: '5-15km', latency: 12000 },
-    { id: 'satellite', name: 'Sat-Link (Iridium)', icon: 'satellite', description: 'Global coverage. Emergency use only.', range: 'Global', latency: 25000 },
+    {
+      id: 'internet',
+      name: 'Cloud Blind-Drop Relay',
+      icon: 'globe',
+      description: 'Cloudflare D1 encrypted dead-drop. Connects browser↔browser and browser↔Android globally.',
+      range: 'Global HTTPS',
+    },
+    {
+      id: 'bluetooth',
+      name: 'Bluetooth LE GATT Mesh',
+      icon: 'bluetooth',
+      description: 'Direct Web Bluetooth connection to nearby Android devices running iLing BLE Mesh.',
+      range: '~100m Nearby',
+    },
+    {
+      id: 'audio',
+      name: 'Audio FSK Modem',
+      icon: 'audio',
+      description: 'Air-gapped 1800/2400 Hz acoustic BFSK transfer over speaker and microphone.',
+      range: 'Audible / Air-Gapped',
+    },
   ];
 
-  // Constants / Presets
-  readonly colorPresets: Record<string, { default: string, dark: string, light: string }> = {
-    purple: { default: '88 101 242', dark: '71 82 196', light: '114 137 218' }, // Discord Blurple
+  readonly colorPresets: Record<string, { default: string; dark: string; light: string }> = {
+    purple: { default: '88 101 242', dark: '71 82 196', light: '114 137 218' },
     blue: { default: '59 130 246', dark: '37 99 235', light: '96 165 250' },
-    emerald: { default: '35 165 89', dark: '20 140 70', light: '52 211 153' }, // Discord Green
-    rose: { default: '242 63 66', dark: '225 29 72', light: '251 113 133' }, // Discord Red
-    amber: { default: '240 178 50', dark: '217 119 6', light: '251 191 36' } // Discord Yellow
+    emerald: { default: '35 165 89', dark: '20 140 70', light: '52 211 153' },
+    rose: { default: '242 63 66', dark: '225 29 72', light: '251 113 133' },
+    amber: { default: '240 178 50', dark: '217 119 6', light: '251 191 36' },
   };
 
   readonly wallpapers = [
@@ -143,163 +159,224 @@ export class StoreService {
     { id: 'midnight', name: 'Midnight Mist', class: 'bg-gradient-to-b from-gray-900 via-[#1a1c2e] to-gray-900' },
     { id: 'twilight', name: 'Twilight Zone', class: 'bg-gradient-to-tr from-[#1f102e] via-dark-bg to-[#101a2e]' },
     { id: 'forest', name: 'Deep Forest', class: 'bg-gradient-to-br from-gray-900 via-[#061612] to-gray-900' },
-    { id: 'matrix', name: 'Digital Rain', class: 'bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#003300] via-dark-bg to-dark-bg' }
+    { id: 'matrix', name: 'Digital Rain', class: 'bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#003300] via-dark-bg to-dark-bg' },
   ];
 
-  // Computed
   readonly activeContact = computed(() =>
-    this.contacts().find(c => c.id === this.activeContactId())
+    this.contacts().find((c) => c.id === this.activeContactId())
   );
 
   readonly activeServer = computed(() =>
-    this.servers().find(s => s.id === this.activeServerId())
+    this.servers().find((s) => s.id === this.activeServerId())
   );
 
   readonly currentConversationMessages = computed(() => {
     const serverId = this.activeServerId();
     const contactId = this.activeContactId();
-
+    const convId = serverId || contactId;
+    if (!convId) return [];
     return this.messages()
-      .filter(m => {
-        if (serverId) {
-          return m.serverId === serverId;
-        }
-        if (contactId) {
-          // Direct Message logic
-          return !m.serverId && (
-            m.senderId === 'system' ||
-            (m.senderId === 'me' && contactId) ||
-            (m.senderId === contactId)
-          );
-        }
-        return false;
-      })
+      .filter((m) => m.conversationId === convId)
       .sort((a, b) => a.timestamp - b.timestamp);
   });
 
+  private seenEnvelopeIds = new Set<string>();
+
   constructor() {
-    this.cryptoSvc.initialize().catch(err => console.error('Crypto Init Error:', err));
-    this.seedMessages();
+    this.bootstrapIdentity();
+    this.checkUrlInviteParam();
+
     setInterval(() => this.processDecay(), 1000);
-    // Poll every 5 seconds for new messages
-    setInterval(() => this.pollInbox(), 5000);
+    setInterval(() => this.pollInbox(), 2500);
 
+    // Persist state cleanly
+    effect(() => localStorage.setItem(STORAGE_MESSAGES, JSON.stringify(this.messages())));
+    effect(() => localStorage.setItem(STORAGE_CONTACTS, JSON.stringify(this.contacts())));
+    effect(() => localStorage.setItem(STORAGE_GROUPS, JSON.stringify(this.servers())));
+    effect(() => localStorage.setItem(STORAGE_PROFILE, JSON.stringify(this.userProfile())));
+    effect(() => localStorage.setItem(STORAGE_THEME, JSON.stringify(this.theme())));
+    effect(() => {
+      localStorage.setItem(
+        STORAGE_PRIVACY,
+        JSON.stringify({
+          defaultExpiry: this.defaultExpiry(),
+          incognitoKeyboard: this.incognitoKeyboard(),
+          screenSecurityBlur: this.screenSecurityBlur(),
+        })
+      );
+    });
 
-    // Apply Theme Effect
     effect(() => {
       const t = this.theme();
-
       const colors = this.colorPresets[t.primaryColor];
       if (colors) {
         document.documentElement.style.setProperty('--color-ephemeral-default', colors.default);
         document.documentElement.style.setProperty('--color-ephemeral-dark', colors.dark);
         document.documentElement.style.setProperty('--color-ephemeral-light', colors.light);
       }
-
       document.body.classList.remove('font-sans', 'font-serif', 'font-mono');
       document.body.classList.add(t.font);
     });
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', () => {
+        if (this.screenSecurityBlur()) this.windowBlurred.set(true);
+      });
+      window.addEventListener('focus', () => this.windowBlurred.set(false));
+    }
+  }
+
+  private async bootstrapIdentity() {
+    const id = await this.cryptoSvc.initialize();
+    this.myFingerprint.set(id.fingerprint);
+    this.myRecipientHash.set(id.recipientHash);
+    this.pollInbox();
+  }
+
+  private checkUrlInviteParam() {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const pair = params.get('pair');
+    if (pair && pair.startsWith('iling://v1/pair?')) {
+      this.pendingInviteUri.set(pair);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }
+
+  async getMyPairingUri(): Promise<string> {
+    const p = this.userProfile();
+    return await this.cryptoSvc.getPairingUri(p.name, p.handle, this.transportSvc.getRelayDisplayUrl());
+  }
+
+  async getMyShareableUrl(): Promise<string> {
+    const uri = await this.getMyPairingUri();
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';
+    return `${origin}/?pair=${encodeURIComponent(uri)}`;
+  }
+
+  async getSafetyNumber(contact: Contact): Promise<string> {
+    const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+    return await this.cryptoSvc.computeSafetyNumber(peer);
   }
 
   updateTheme(partial: Partial<ThemeSettings>) {
-    this.theme.update(current => ({ ...current, ...partial }));
+    this.theme.update((c) => ({ ...c, ...partial }));
   }
 
   updateProfile(partial: Partial<UserProfile>) {
-    this.userProfile.update(current => ({ ...current, ...partial }));
-  }
-
-  markContactVerified(contactId: string) {
-    this.contacts.update(contacts =>
-      contacts.map(c => c.id === contactId ? { ...c, verified: true } : c)
-    );
+    this.userProfile.update((c) => ({ ...c, ...partial }));
   }
 
   setTransport(mode: TransportMode) {
     this.activeTransport.set(mode);
-    this.connectionStatus.set(mode === 'internet' ? 'online' : 'mesh');
+    localStorage.setItem('iling_transport_v2', mode);
   }
 
-  addContact(name: string, fingerprint: string) {
-    const newContact: Contact = {
-      id: this.generateUUID(),
-      name: name,
-      avatarInitials: name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase(),
-      lastMessage: 'Secure link established',
-      lastMessageTime: Date.now(),
-      status: 'offline',
-      publicKeyFingerprint: fingerprint,
-      verified: false
-    };
+  markContactVerified(contactId: string, verified = true) {
+    this.contacts.update((list) =>
+      list.map((c) => (c.id === contactId ? { ...c, verified } : c))
+    );
+  }
 
-    this.contacts.update(prev => [newContact, ...prev]);
-    this.selectContact(newContact.id);
+  addContactFromUri(rawUri: string, customAlias?: string): Contact {
+    const bundle = this.cryptoSvc.parsePairingInput(rawUri);
+    return this.upsertContactPeer(
+      bundle.peer,
+      customAlias?.trim() || bundle.alias,
+      bundle.handle,
+      bundle.endpointHint
+    );
+  }
+
+  addContactManualKeys(
+    name: string,
+    handle: string,
+    x25519B64: string,
+    ed25519B64: string
+  ): Contact {
+    const peer = this.cryptoSvc.peerFromBase64(x25519B64, ed25519B64);
+    return this.upsertContactPeer(peer, name || 'Operative', handle || '@peer', '');
+  }
+
+  private upsertContactPeer(
+    peer: PeerIdentity,
+    name: string,
+    handle: string,
+    endpointHint: string
+  ): Contact {
+    const existing = this.contacts().find((c) => c.id === peer.recipientHash);
+    if (existing) {
+      this.selectContact(existing.id);
+      return existing;
+    }
+    const initials =
+      name
+        .trim()
+        .split(/\s+/)
+        .map((n) => n[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase() || 'OP';
+
+    const contact: Contact = {
+      id: peer.recipientHash,
+      name: name.trim(),
+      handle: handle.trim() || '@peer',
+      avatarInitials: initials,
+      lastMessage: 'E2EE link paired',
+      lastMessageTime: Date.now(),
+      status: 'online',
+      x25519PublicBase64: peer.x25519Base64,
+      ed25519PublicBase64: peer.ed25519Base64,
+      publicKeyFingerprint: peer.fingerprint,
+      verified: false,
+      endpointHint,
+    };
+    this.contacts.update((prev) => [contact, ...prev]);
+    this.selectContact(contact.id);
+    return contact;
   }
 
   createServer(name: string, adminBurnLimit: number, memberIds: string[]) {
-    const newServer: Server = {
-      id: this.generateUUID(),
-      name: name,
-      initials: name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase(),
-      ownerId: 'me',
-      memberIds: memberIds,
-      adminBurnLimit: adminBurnLimit,
-      color: 'bg-ephemeral', // Default color
+    const clean = name.trim();
+    if (!clean) return;
+    const id = this.generateUUID();
+    const server: Server = {
+      id,
+      name: clean,
+      initials:
+        clean
+          .split(/\s+/)
+          .map((n) => n[0] || '')
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'SG',
+      ownerId: this.myRecipientHash(),
+      memberIds,
+      adminBurnLimit,
+      color: 'bg-ephemeral',
       lastMessage: 'Group created',
-      lastMessageTime: Date.now()
+      lastMessageTime: Date.now(),
     };
-    this.servers.update(prev => [newServer, ...prev]);
-    this.selectServer(newServer.id);
-  }
-
-  private seedMessages() {
+    this.servers.update((prev) => [server, ...prev]);
     const now = Date.now();
-    const minute = 60 * 1000;
-
-    this.messages.set([
+    this.messages.update((msgs) => [
+      ...msgs,
       {
-        id: 'msg-1',
-        senderId: '1',
-        text: 'Hey, are we secure?',
-        timestamp: now - (5 * minute),
-        expiryDuration: 60 * minute,
-        expiresAt: now - (5 * minute) + (60 * minute),
-        status: 'read',
-        isBurned: false
-      },
-      {
-        id: 'msg-2',
-        senderId: 'me',
-        text: 'Yes, fully encrypted. Keys verified.',
-        timestamp: now - (4 * minute),
-        expiryDuration: 60 * minute,
-        expiresAt: now - (4 * minute) + (60 * minute),
-        status: 'read',
-        isBurned: false
-      },
-      {
-        id: 'msg-3',
-        senderId: '1',
-        text: 'This message will self-destruct in 10 minutes.',
-        timestamp: now - (1 * minute),
-        expiryDuration: 10 * minute,
-        expiresAt: now - (1 * minute) + (10 * minute),
-        status: 'read',
-        isBurned: false
-      },
-      // Server Message Seed
-      {
-        id: 'msg-s1',
+        id: this.generateUUID(),
+        conversationId: id,
+        isGroup: true,
         senderId: 'system',
-        serverId: 's1',
-        text: 'Welcome to Ops Center. Max burn time: 1 hour.',
-        timestamp: now - (60 * minute),
-        expiryDuration: 24 * 60 * 60 * 1000,
-        expiresAt: now + 24 * 60 * 60 * 1000,
+        senderAlias: 'System',
+        text: `Group created. Admin burn limit: ${Math.round(adminBurnLimit / 60000)} min.`,
+        timestamp: now,
+        expiryDuration: Math.max(adminBurnLimit, 60000),
+        expiresAt: now + Math.max(adminBurnLimit, 60000),
         status: 'read',
-        isBurned: false
-      }
+        isBurned: false,
+      },
     ]);
+    this.selectServer(id);
   }
 
   selectContact(id: string) {
@@ -321,210 +398,355 @@ export class StoreService {
   }
 
   checkBurnCompliance(serverId: string, expiryMs: number): boolean {
-    const server = this.servers().find(s => s.id === serverId);
+    const server = this.servers().find((s) => s.id === serverId);
     if (!server) return true;
-    // If server limit is 0 (unlimited), then any expiry is fine. 
-    // Assuming adminBurnLimit > 0 means strict limit.
-    if (server.adminBurnLimit > 0 && expiryMs > server.adminBurnLimit) {
-      return false;
-    }
-    return true;
+    return !(server.adminBurnLimit > 0 && expiryMs > server.adminBurnLimit);
   }
 
   async sendMessage(text: string, expiryMs: number) {
     const now = Date.now();
-    // 1. Encrypt content
-    const encrypted = await this.cryptoSvc.encryptMessage(text);
+    const profile = this.userProfile();
+    const server = this.activeServer();
+    const contact = this.activeContact();
+    const mode = this.activeTransport();
 
-    const transport = this.transportOptions.find(t => t.id === this.activeTransport());
-    const latency = transport ? transport.latency : 1000;
+    if (server) {
+      if (!this.checkBurnCompliance(server.id, expiryMs)) return;
+      const msgId = this.generateUUID();
+      const localMsg: Message = {
+        id: msgId,
+        conversationId: server.id,
+        isGroup: true,
+        senderId: 'me',
+        senderAlias: profile.name,
+        text,
+        timestamp: now,
+        expiryDuration: expiryMs,
+        expiresAt: now + expiryMs,
+        status: 'queued',
+        isBurned: false,
+      };
+      this.messages.update((msgs) => [...msgs, localMsg]);
+      this.servers.update((sList) =>
+        sList.map((s) => (s.id === server.id ? { ...s, lastMessage: text, lastMessageTime: now } : s))
+      );
 
-    const serverId = this.activeServerId();
+      let sentAny = server.memberIds.length === 0;
+      for (const memberId of server.memberIds) {
+        const member = this.contacts().find((c) => c.id === memberId);
+        if (!member) continue;
+        const peer = this.cryptoSvc.peerFromBase64(member.x25519PublicBase64, member.ed25519PublicBase64);
+        const env = await this.cryptoSvc.sealPayload(
+          this.generateUUID(),
+          peer,
+          {
+            kind: MessageKind.GROUP_CHAT,
+            targetMessageId: '',
+            senderAlias: profile.name,
+            senderHandle: profile.handle,
+            groupId: server.id,
+            groupName: server.name,
+            groupAdminBurnLimitMs: server.adminBurnLimit,
+            body: text,
+          },
+          now,
+          expiryMs
+        );
+        if (await this.transportSvc.sendEnvelope(mode, env)) sentAny = true;
+      }
+      if (sentAny) this.updateMessageStatus(msgId, 'sent');
+      return;
+    }
 
-    const newMessage: Message = {
-      id: this.generateUUID(),
+    if (!contact) return;
+    const msgId = this.generateUUID();
+    const localMsg: Message = {
+      id: msgId,
+      conversationId: contact.id,
+      isGroup: false,
       senderId: 'me',
-      serverId: serverId || undefined,
-      text: text,
-      encryptedData: encrypted.ciphertext,
-      iv: encrypted.iv,
-      sessionKey: encrypted.sessionKey,
+      senderAlias: profile.name,
+      text,
       timestamp: now,
       expiryDuration: expiryMs,
       expiresAt: now + expiryMs,
       status: 'queued',
-      isBurned: false
+      isBurned: false,
     };
+    this.messages.update((msgs) => [...msgs, localMsg]);
+    this.contacts.update((cList) =>
+      cList.map((c) => (c.id === contact.id ? { ...c, lastMessage: text, lastMessageTime: now } : c))
+    );
 
-    this.messages.update(msgs => [...msgs, newMessage]);
-
-    // 2. Calculate Recipient Hash
-    // In a real scenario, we'd hash the recipient's public key. 
-    // For this demo (hash of ID/Simulated PK):
-    const targetContact = this.activeContactId();
-    if (!targetContact) return; // Only supporting 1-1 for now in this snippet
-
-    const recipientHash = await this.cryptoSvc.hashString(targetContact); // Blind Drop Address
-
-    // 3. Upload to Cloudflare D1
-    const transportMsg = {
-      id: newMessage.id,
-      recipient_hash: recipientHash,
-      encrypted_blob: newMessage.encryptedData!,
-      iv: newMessage.iv!,
-      session_key: newMessage.sessionKey, // Send the key (encrypted in real app, raw/base64 here)
-      sender_fp: this.userProfile().handle,
-      ttl: expiryMs / 1000
-    };
-
-    const uploaded = await this.transportSvc.uploadMessage(transportMsg);
-
-    if (uploaded) {
-      this.updateMessageStatus(newMessage.id, 'sent');
-      // In a real D1 scenario, we don't know if delivered until they ack.
-      // For UX, we simulate delivered/read if successful upload for now,
-      // or wait for a sophisticated ACK system (out of scope for basic relay).
-      setTimeout(() => this.updateMessageStatus(newMessage.id, 'delivered'), 1000);
-    } else {
-      // Handle failure
-      console.error('Failed to upload message');
-    }
+    const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+    const env = await this.cryptoSvc.sealPayload(
+      msgId,
+      peer,
+      {
+        kind: MessageKind.DIRECT_CHAT,
+        targetMessageId: '',
+        senderAlias: profile.name,
+        senderHandle: profile.handle,
+        groupId: '',
+        groupName: '',
+        groupAdminBurnLimitMs: 0,
+        body: text,
+      },
+      now,
+      expiryMs
+    );
+    const ok = await this.transportSvc.sendEnvelope(mode, env);
+    if (ok) this.updateMessageStatus(msgId, 'sent');
   }
 
-  // Poll for messages addressed to ME
   async pollInbox() {
-    // My "Address" is the hash of my ID (which simulates my Public Key)
-    // In prod: hash(myPublicKey)
-    const myId = 'me';
-    const myHash = await this.cryptoSvc.hashString('me'); // Demo simulation
+    const myHash = this.myRecipientHash() || (await this.cryptoSvc.getRecipientHash());
+    const mode = this.activeTransport();
+    const inbound = await this.transportSvc.pollInbound(mode, myHash);
 
-    const inbound = await this.transportSvc.pollMessages(myHash);
+    for (const env of inbound) {
+      if (this.seenEnvelopeIds.has(env.id)) {
+        await this.transportSvc.deleteFromRelay(env.id);
+        continue;
+      }
+      try {
+        const opened = await this.cryptoSvc.unsealEnvelope(env);
+        this.seenEnvelopeIds.add(env.id);
+        const p = opened.payload;
+        const sender = opened.sender;
 
-    for (const msg of inbound) {
-      // If we haven't processed this ID yet
-      if (!this.messages().find(m => m.id === msg.id)) {
-        try {
-          // Decrypt
-          if (!msg.session_key) throw new Error('Missing session key');
-
-          const decryptedText = await this.cryptoSvc.decryptMessage(
-            msg.encrypted_blob,
-            msg.iv,
-            msg.session_key
-          );
-
-          const newMessage: Message = {
-            id: msg.id,
-            senderId: msg.sender_fp || 'Anonymous', // Use FP as ID for now
-            text: decryptedText,
-            encryptedData: msg.encrypted_blob,
-            iv: msg.iv,
-            sessionKey: msg.session_key,
-            timestamp: Date.now(), // Or use msg.created_at if available in transport
-            expiryDuration: (msg.ttl || 86400) * 1000,
-            expiresAt: Date.now() + ((msg.ttl || 86400) * 1000),
+        if (p.kind === MessageKind.DIRECT_CHAT) {
+          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, p.body, opened.timestampMs);
+          this.appendInboundMessage({
+            id: opened.messageId,
+            conversationId: sender.recipientHash,
+            isGroup: false,
+            senderId: sender.recipientHash,
+            senderAlias: p.senderAlias || sender.fingerprint,
+            text: p.body,
+            timestamp: opened.timestampMs,
+            expiryDuration: opened.burnDurationMs,
+            expiresAt: Date.now() + opened.burnDurationMs,
             status: 'read',
-            isBurned: false
-          };
-
-          this.messages.update(msgs => [...msgs, newMessage]);
-
-        } catch (e) {
-          console.error('Decryption failed', e);
+            isBurned: false,
+          });
+          await this.sendControlAck(MessageKind.DELIVERY_ACK, sender, opened.messageId, '', '');
+        } else if (p.kind === MessageKind.GROUP_CHAT) {
+          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, '', opened.timestampMs);
+          if (!this.servers().some((s) => s.id === p.groupId)) {
+            this.servers.update((prev) => [
+              {
+                id: p.groupId,
+                name: p.groupName || 'Secure Group',
+                initials: (p.groupName || 'SG').slice(0, 2).toUpperCase(),
+                ownerId: sender.recipientHash,
+                memberIds: [sender.recipientHash],
+                adminBurnLimit: p.groupAdminBurnLimitMs,
+                color: 'bg-ephemeral',
+                lastMessage: p.body,
+                lastMessageTime: opened.timestampMs,
+              },
+              ...prev,
+            ]);
+          }
+          this.appendInboundMessage({
+            id: opened.messageId,
+            conversationId: p.groupId,
+            isGroup: true,
+            senderId: sender.recipientHash,
+            senderAlias: p.senderAlias || sender.fingerprint,
+            text: p.body,
+            timestamp: opened.timestampMs,
+            expiryDuration: opened.burnDurationMs,
+            expiresAt: Date.now() + opened.burnDurationMs,
+            status: 'read',
+            isBurned: false,
+          });
+          await this.sendControlAck(MessageKind.DELIVERY_ACK, sender, opened.messageId, p.groupId, '');
+        } else if (p.kind === MessageKind.DELIVERY_ACK) {
+          this.updateMessageStatus(p.targetMessageId, 'delivered');
+        } else if (p.kind === MessageKind.READ_ACK) {
+          this.updateMessageStatus(p.targetMessageId, 'read');
+        } else if (p.kind === MessageKind.BURN_NOTIFY) {
+          this.burnMessageLocal(p.targetMessageId);
+        } else if (p.kind === MessageKind.SCREENSHOT_ALERT) {
+          this.appendInboundMessage({
+            id: this.generateUUID(),
+            conversationId: p.groupId || sender.recipientHash,
+            isGroup: Boolean(p.groupId),
+            senderId: 'system',
+            senderAlias: 'Security',
+            text: `⚠️ Peer screenshot alert: ${p.body}`,
+            timestamp: Date.now(),
+            expiryDuration: 30000,
+            expiresAt: Date.now() + 30000,
+            status: 'read',
+            isBurned: false,
+          });
         }
+
+        await this.transportSvc.deleteFromRelay(env.id);
+      } catch {
+        // Ignore unauthenticated/misaddressed frames
       }
     }
   }
 
-
-  private async receiveMockReply() {
-    const now = Date.now();
-    const mockContent = 'Copy that. Deleting traces now.';
-
-    const encrypted = await this.cryptoSvc.encryptMessage(mockContent);
-    const decryptedText = await this.cryptoSvc.decryptMessage(
-      encrypted.ciphertext,
-      encrypted.iv,
-      encrypted.sessionKey
+  private async sendControlAck(
+    kind: MessageKind,
+    recipient: PeerIdentity,
+    targetMessageId: string,
+    groupId: string,
+    detail: string
+  ) {
+    const profile = this.userProfile();
+    const env = await this.cryptoSvc.sealPayload(
+      this.generateUUID(),
+      recipient,
+      {
+        kind,
+        targetMessageId,
+        senderAlias: profile.name,
+        senderHandle: profile.handle,
+        groupId,
+        groupName: '',
+        groupAdminBurnLimitMs: 0,
+        body: detail,
+      },
+      Date.now(),
+      120000
     );
+    await this.transportSvc.sendEnvelope(this.activeTransport(), env);
+  }
 
-    const newMessage: Message = {
-      id: this.generateUUID(),
-      senderId: '1',
-      text: decryptedText,
-      encryptedData: encrypted.ciphertext,
-      iv: encrypted.iv,
-      sessionKey: encrypted.sessionKey,
-      timestamp: now,
-      expiryDuration: 30000,
-      expiresAt: now + 30000,
-      status: 'read',
-      isBurned: false
-    };
-    this.messages.update(msgs => [...msgs, newMessage]);
+  private ensurePeerContact(
+    peer: PeerIdentity,
+    alias: string,
+    handle: string,
+    preview: string,
+    ts: number
+  ) {
+    const existing = this.contacts().find((c) => c.id === peer.recipientHash);
+    if (!existing) {
+      this.contacts.update((prev) => [
+        {
+          id: peer.recipientHash,
+          name: alias || `Peer ${peer.fingerprint.slice(0, 4)}`,
+          handle: handle || '@peer',
+          avatarInitials: (alias || 'OP').slice(0, 2).toUpperCase(),
+          lastMessage: preview,
+          lastMessageTime: ts,
+          status: 'online',
+          x25519PublicBase64: peer.x25519Base64,
+          ed25519PublicBase64: peer.ed25519Base64,
+          publicKeyFingerprint: peer.fingerprint,
+          verified: false,
+        },
+        ...prev,
+      ]);
+    } else if (preview) {
+      this.contacts.update((prev) =>
+        prev.map((c) => (c.id === peer.recipientHash ? { ...c, lastMessage: preview, lastMessageTime: ts } : c))
+      );
+    }
+  }
+
+  private appendInboundMessage(msg: Message) {
+    if (this.messages().some((m) => m.id === msg.id)) return;
+    this.messages.update((msgs) => [...msgs, msg]);
   }
 
   updateMessageStatus(id: string, status: Message['status']) {
-    this.messages.update(msgs =>
-      msgs.map(m => m.id === id ? { ...m, status } : m)
-    );
+    this.messages.update((msgs) => msgs.map((m) => (m.id === id ? { ...m, status } : m)));
   }
 
-  burnMessage(id: string) {
-    this.messages.update(msgs =>
-      msgs.map(m => m.id === id ? { ...m, isBurned: true, text: 'This message has been burned.' } : m)
+  async burnMessage(id: string) {
+    const target = this.messages().find((m) => m.id === id);
+    this.burnMessageLocal(id);
+    if (target && !target.isGroup) {
+      const contact = this.contacts().find((c) => c.id === target.conversationId);
+      if (contact) {
+        const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+        await this.sendControlAck(MessageKind.BURN_NOTIFY, peer, id, '', '');
+      }
+    }
+  }
+
+  private burnMessageLocal(id: string) {
+    this.messages.update((msgs) =>
+      msgs.map((m) => (m.id === id ? { ...m, isBurned: true, text: 'This message has been burned.' } : m))
     );
     setTimeout(() => {
-      this.messages.update(msgs => msgs.filter(m => m.id !== id));
-    }, 2000);
+      this.messages.update((msgs) => msgs.filter((m) => m.id !== id));
+    }, 1500);
   }
 
   wipeAll() {
     this.messages.set([]);
   }
 
-  triggerScreenshotAlert() {
+  async triggerScreenshotAlert() {
     this.screenshotAlert.set(true);
-    const alertMsg: Message = {
-      id: this.generateUUID(),
-      senderId: 'system',
-      serverId: this.activeServerId() || undefined,
-      text: '⚠️ SCREENSHOT DETECTED. The privacy of this conversation may be compromised.',
-      timestamp: Date.now(),
-      expiryDuration: 30000,
-      expiresAt: Date.now() + 30000,
-      status: 'read',
-      isBurned: false
-    };
-    this.messages.update(msgs => [...msgs, alertMsg]);
+    const convId = this.activeServerId() || this.activeContactId();
+    if (convId) {
+      const alertMsg: Message = {
+        id: this.generateUUID(),
+        conversationId: convId,
+        isGroup: Boolean(this.activeServerId()),
+        senderId: 'system',
+        senderAlias: 'Security',
+        text: '⚠️ SCREENSHOT DETECTED. The privacy of this conversation may be compromised.',
+        timestamp: Date.now(),
+        expiryDuration: 30000,
+        expiresAt: Date.now() + 30000,
+        status: 'read',
+        isBurned: false,
+      };
+      this.messages.update((msgs) => [...msgs, alertMsg]);
+      const contact = this.activeContact();
+      if (contact) {
+        const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+        await this.sendControlAck(MessageKind.SCREENSHOT_ALERT, peer, alertMsg.id, '', 'Peer triggered screenshot');
+      }
+    }
     setTimeout(() => this.screenshotAlert.set(false), 3000);
+  }
+
+  async exportIdentityBackup(passphrase: string): Promise<string> {
+    return await this.cryptoSvc.exportEncryptedBackup(passphrase);
+  }
+
+  async importIdentityBackup(blob: string, passphrase: string): Promise<void> {
+    const restored = await this.cryptoSvc.importEncryptedBackup(blob, passphrase);
+    this.myFingerprint.set(restored.fingerprint);
+    this.myRecipientHash.set(restored.recipientHash);
+    this.pollInbox();
   }
 
   private processDecay() {
     const now = Date.now();
-    const currentMsgs = this.messages();
-    let changed = false;
-
-    const newMsgs = currentMsgs.filter(msg => {
-      if (msg.expiresAt <= now) {
-        changed = true;
-        return false;
-      }
-      return true;
-    });
-
-    if (changed) {
-      this.messages.set(newMsgs);
+    const cur = this.messages();
+    const next = cur.filter((m) => m.expiresAt > now);
+    if (next.length !== cur.length) {
+      this.messages.set(next);
     }
   }
 
-  private generateUUID(): string {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      return crypto.randomUUID();
+  private loadJson<T>(key: string, fallback: T): T {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : fallback;
+    } catch {
+      return fallback;
     }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-      const r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
+  }
+
+  private loadPrivacySetting<T>(prop: string, fallback: T): T {
+    const saved = this.loadJson<Record<string, any>>(STORAGE_PRIVACY, {});
+    return prop in saved ? (saved[prop] as T) : fallback;
+  }
+
+  private generateUUID(): string {
+    return crypto.randomUUID();
   }
 }

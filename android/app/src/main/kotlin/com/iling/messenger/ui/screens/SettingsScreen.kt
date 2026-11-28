@@ -1,0 +1,420 @@
+package com.iling.messenger.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iling.messenger.data.AccentPreset
+import com.iling.messenger.data.DecorationPreset
+import com.iling.messenger.data.FontStyle
+import com.iling.messenger.data.PrivacyNetworkState
+import com.iling.messenger.data.ThemeState
+import com.iling.messenger.data.UserProfileState
+import com.iling.messenger.data.WallpaperPreset
+import com.iling.messenger.ui.theme.IlingColors
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    profile: UserProfileState,
+    theme: ThemeState,
+    privacy: PrivacyNetworkState,
+    myFingerprint: String,
+    myRecipientHash: String,
+    onBack: () -> Unit,
+    onUpdateProfile: (name: String, handle: String, status: String, colorHex: Long) -> Unit,
+    onSelectAccent: (AccentPreset) -> Unit,
+    onSelectDecoration: (DecorationPreset) -> Unit,
+    onSelectFont: (FontStyle) -> Unit,
+    onSelectWallpaper: (WallpaperPreset) -> Unit,
+    onToggleIncognito: (Boolean) -> Unit,
+    onToggleScreenSecurity: (Boolean) -> Unit,
+    onToggleBiometric: (Boolean) -> Unit,
+    onChangeDefaultBurn: (Long) -> Unit,
+    onUpdateRelayUrl: (String) -> Unit,
+    onExportBackup: (String) -> Result<String>,
+    onImportBackup: (String, String) -> Result<Unit>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    var name by remember(profile.name) { mutableStateOf(profile.name) }
+    var handle by remember(profile.handle) { mutableStateOf(profile.handle) }
+    var status by remember(profile.status) { mutableStateOf(profile.status) }
+    var relayUrl by remember(privacy.relayUrl) { mutableStateOf(privacy.relayUrl) }
+    var backupPassphrase by remember { mutableStateOf("") }
+    var backupBlob by remember { mutableStateOf("") }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(IlingColors.DarkBg)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(IlingColors.DarkSurface)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text("Settings & Security", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Identity Section
+            SettingsSection("MY IDENTITY", accent) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        onUpdateProfile(it, handle, status, profile.avatarColorHex)
+                    },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = {
+                            handle = it
+                            onUpdateProfile(name, it, status, profile.avatarColorHex)
+                        },
+                        label = { Text("Handle") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = status,
+                        onValueChange = {
+                            status = it
+                            onUpdateProfile(name, handle, it, profile.avatarColorHex)
+                        },
+                        label = { Text("Status") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text("AVATAR COLOR", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IlingColors.AvatarPalette.forEach { hex ->
+                        val selected = profile.avatarColorHex == hex
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
+                                .clickable { onUpdateProfile(name, handle, status, hex) }
+                        )
+                    }
+                }
+
+                Text("PUBLIC KEY FINGERPRINT (Ed25519 + X25519)", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(IlingColors.DarkBg)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        myFingerprint,
+                        color = accent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { copyText(context, "Fingerprint", myFingerprint) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = IlingColors.TextSecondary)
+                    }
+                }
+
+                Text(
+                    "Blind-Drop Mailbox Hash: ${myRecipientHash.take(24)}...",
+                    color = IlingColors.TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
+
+            // Encrypted Identity Backup
+            SettingsSection("ENCRYPTED KEY BACKUP", accent) {
+                OutlinedTextField(
+                    value = backupPassphrase,
+                    onValueChange = { backupPassphrase = it },
+                    label = { Text("Backup Passphrase") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = backupBlob,
+                    onValueChange = { backupBlob = it },
+                    label = { Text("Encrypted Key Blob (Base64)") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onExportBackup(backupPassphrase).onSuccess {
+                                backupBlob = it
+                                copyText(context, "iLing Key Backup", it)
+                                backupMessage = "Encrypted backup exported & copied."
+                            }.onFailure { backupMessage = it.message }
+                        },
+                        enabled = backupPassphrase.length >= 4,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Export", fontSize = 12.sp) }
+
+                    OutlinedButton(
+                        onClick = {
+                            onImportBackup(backupBlob, backupPassphrase).onSuccess {
+                                backupMessage = "Identity restored successfully!"
+                            }.onFailure { backupMessage = "Restore failed: ${it.message}" }
+                        },
+                        enabled = backupPassphrase.isNotEmpty() && backupBlob.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Restore", fontSize = 12.sp) }
+                }
+                if (backupMessage != null) {
+                    Text(backupMessage!!, color = accent, fontSize = 12.sp)
+                }
+            }
+
+            // Appearance Section
+            SettingsSection("APPEARANCE", accent) {
+                Text("SYSTEM ACCENT", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AccentPreset.entries.forEach { preset ->
+                        val active = theme.accent == preset
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(IlingColors.accentColor(preset))
+                                .border(2.dp, if (active) Color.White else Color.Transparent, CircleShape)
+                                .clickable { onSelectAccent(preset) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (active) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                Text("UI DECORATIONS", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DecorationPreset.entries.forEach { dec ->
+                        val active = theme.decoration == dec
+                        Surface(
+                            onClick = { onSelectDecoration(dec) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = IlingColors.DarkBg,
+                            modifier = Modifier.border(1.dp, if (active) accent else IlingColors.DarkDivider, RoundedCornerShape(10.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(dec.emoji, fontSize = 14.sp)
+                                Spacer(Modifier.width(5.dp))
+                                Text(dec.label, color = if (active) accent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                Text("TYPOGRAPHY", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FontStyle.entries.forEach { f ->
+                        val active = theme.font == f
+                        Surface(
+                            onClick = { onSelectFont(f) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) accent else IlingColors.DarkBg,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                Text(f.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                Text("WALLPAPER", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WallpaperPreset.entries.forEach { wp ->
+                        val active = theme.wallpaper == wp
+                        Box(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .height(54.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(IlingColors.wallpaperBrush(wp))
+                                .border(2.dp, if (active) accent else IlingColors.DarkDivider, RoundedCornerShape(10.dp))
+                                .clickable { onSelectWallpaper(wp) }
+                                .padding(8.dp),
+                            contentAlignment = Alignment.BottomStart
+                        ) {
+                            Text(wp.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            // Privacy Controls
+            SettingsSection("PRIVACY & NETWORK", accent) {
+                PrivacyToggleRow(
+                    title = "Incognito Keyboard",
+                    subtitle = "Disables IME personalized learning (API 26+)",
+                    checked = privacy.incognitoKeyboard,
+                    onCheckedChange = onToggleIncognito
+                )
+                PrivacyToggleRow(
+                    title = "Screen Security (FLAG_SECURE)",
+                    subtitle = "Blocks screenshots, screen recordings & recents previews",
+                    checked = privacy.screenSecurity,
+                    onCheckedChange = onToggleScreenSecurity
+                )
+                PrivacyToggleRow(
+                    title = "Biometric / PIN App Lock",
+                    subtitle = "Require device unlock on launch",
+                    checked = privacy.biometricLock,
+                    onCheckedChange = onToggleBiometric
+                )
+
+                Text("DEFAULT BURN TIMER", color = IlingColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(60_000L to "1m", 3_600_000L to "1h", 86_400_000L to "1d", 604_800_000L to "1w").forEach { (ms, label) ->
+                        val active = privacy.defaultBurnMs == ms
+                        Surface(
+                            onClick = { onChangeDefaultBurn(ms) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) accent else IlingColors.DarkBg
+                        ) {
+                            Text(label, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = relayUrl,
+                    onValueChange = { relayUrl = it },
+                    label = { Text("Relay Endpoint URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(onClick = { onUpdateRelayUrl(relayUrl) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Apply Relay URL")
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    accent: Color,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(IlingColors.DarkSurface)
+                .border(1.dp, IlingColors.DarkInput, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PrivacyToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(subtitle, color = IlingColors.TextMuted, fontSize = 11.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun copyText(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+}

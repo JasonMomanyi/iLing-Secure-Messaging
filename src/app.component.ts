@@ -1,5 +1,4 @@
-
-import { Component, inject } from '@angular/core';
+import { Component, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { StoreService } from './services/store.service';
 import { ChatViewComponent } from './components/chat-view.component';
@@ -12,30 +11,39 @@ import { GuideComponent } from './components/guide.component';
   standalone: true,
   imports: [CommonModule, ChatViewComponent, SidebarComponent, SettingsComponent, GuideComponent],
   templateUrl: './app.component.html',
-  styles: []
+  styles: [],
 })
 export class AppComponent {
   store = inject(StoreService);
+  @ViewChild(SidebarComponent) sidebar?: SidebarComponent;
+
   showSettings = false;
-  showGuide = true; // Guide visible by default
+  showGuide = this.store.contacts().length === 0 && !this.store.pendingInviteUri();
 
   toggleSettings() {
     this.showSettings = !this.showSettings;
-    
     if (this.showSettings) {
       this.showGuide = false;
-      // CRITICAL FOR MOBILE: Switch view to 'chat' (content area) so Settings are visible
       this.store.mobileViewState.set('chat');
     }
   }
 
   closeSettings() {
     this.showSettings = false;
-    // When closing settings, return to the contact list on mobile
     this.store.mobileViewState.set('list');
   }
 
   toggleGuide() {
     this.showGuide = !this.showGuide;
+  }
+
+  openPairFromGuide() {
+    this.showGuide = false;
+    this.sidebar?.openAddContact('manual');
+  }
+
+  openTransportFromGuide() {
+    this.showGuide = false;
+    this.sidebar?.openTransportModal.set(true);
   }
 }

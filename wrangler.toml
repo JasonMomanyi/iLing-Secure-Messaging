@@ -1,6 +1,6 @@
 name = "iling"
 compatibility_date = "2024-04-05"
-pages_build_output_dir = "dist/iling-secure-messenger/browser"
+pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB" # Available in your Functions as env.DB

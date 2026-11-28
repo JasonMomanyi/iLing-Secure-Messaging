@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Permissions are declared and dynamically requested in :app with API-level guards -->
+</manifest>
