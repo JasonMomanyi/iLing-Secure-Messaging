@@ -1,5 +1,6 @@
 # iLing Secure Messaging
 
+![iLing Shield](public/logo-hero.jpg)
 
 **Speak Without Footprints.** Cross-platform end-to-end encrypted ephemeral messaging built with a **native Java + Kotlin Android app** (`android/`) and a **Cloudflare Pages + D1 Web Client & Blind-Drop Relay** at the root (`src/`, `functions/`).
 

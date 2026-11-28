@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,8 +63,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.iling.messenger.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -697,15 +701,16 @@ fun OnboardingGuideDialog(onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                        Image(
+                            painter = painterResource(R.drawable.iling_brand_dark),
+                            contentDescription = "iLing",
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = Color.White)
-                        }
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(IlingColors.DarkSurface)
+                                .padding(3.dp)
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("iLing Operator's Manual", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -724,6 +729,15 @@ fun OnboardingGuideDialog(onClose: () -> Unit) {
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    Image(
+                        painter = painterResource(R.drawable.iling_hero_banner),
+                        contentDescription = "iLing Circuit Shield",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
                     GuideCard(
                         title = "1. Zero-Trust Cryptographic Identity",
                         body = "iLing generates local X25519 + Ed25519 keypairs inside hardware-backed Android Keystore (with API 21 compatibility fallback). No phone number, email, or central account exists."

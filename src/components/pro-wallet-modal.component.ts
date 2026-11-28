@@ -14,9 +14,7 @@ import { StoreService } from '../services/store.service';
         <!-- Header matching blue Add Funds / Upgrade card banner -->
         <header class="bg-gradient-to-r from-[#0FA3E2] via-[#1396D4] to-[#2563EB] px-5 py-4 flex items-center justify-between text-white flex-shrink-0">
           <div class="flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center font-black text-base">
-              ⚡
-            </div>
+            <img src="logo-pro.png" alt="iLing Pro" class="w-10 h-10 rounded-xl bg-white/95 p-0.5 object-contain">
             <div>
               <h2 class="text-base sm:text-lg font-bold leading-tight">iLing Pro — Upgrade & Add Funds</h2>
               <p class="text-[11px] text-white/85">Safaricom M-Pesa • Airtel Money • Card • PayPal • Crypto</p>

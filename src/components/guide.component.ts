@@ -11,7 +11,7 @@ import { StoreService } from '../services/store.service';
       <div class="bg-dark-surface border border-ephemeral/30 rounded-2xl w-full max-w-4xl h-full max-h-[90vh] shadow-2xl overflow-hidden flex flex-col">
         <header class="p-5 border-b border-dark-input bg-dark-bg flex justify-between items-center flex-shrink-0">
           <div class="flex items-center gap-3">
-            <div class="w-10 h-10 bg-ephemeral rounded-full flex items-center justify-center text-white font-bold text-lg">iL</div>
+            <img src="logo-dark.png" alt="iLing" class="w-11 h-11 rounded-xl bg-dark-surface p-1 border border-ephemeral/30 object-contain">
             <div>
               <h2 class="text-xl font-bold text-white">iLing Quickstart & Operator's Manual</h2>
               <p class="text-xs text-gray-400">Cross-Platform E2EE Messaging (Web ↔ Android APK)</p>

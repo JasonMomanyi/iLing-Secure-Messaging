@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.appcompat.widget.AppCompatEditText
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,7 +60,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.iling.messenger.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,22 +126,15 @@ fun ChatScreen(
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(IlingColors.DarkSurface)
-                        .border(1.dp, IlingColors.DarkInput, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = IlingColors.TextMuted,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
+                Image(
+                    painter = painterResource(
+                        if (proState.isProActive) R.drawable.iling_brand_pro else R.drawable.iling_brand_dark
+                    ),
+                    contentDescription = "iLing Shield",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(104.dp)
+                )
+                Spacer(Modifier.height(14.dp))
                 Text(
                     "No active secure channel",
                     color = IlingColors.TextSecondary,

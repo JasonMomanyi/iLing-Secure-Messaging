@@ -1,5 +1,6 @@
 package com.iling.messenger.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.iling.messenger.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -550,14 +554,24 @@ fun ConversationsScreen(
             item { Spacer(Modifier.height(16.dp)) }
         }
 
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp),
-            contentAlignment = Alignment.Center
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Image(
+                painter = painterResource(
+                    if (proState.isProActive) R.drawable.iling_brand_pro else R.drawable.iling_brand_dark
+                ),
+                contentDescription = "iLing",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
             Text(
-                text = "iLing Native v2.6 • X25519 + Ed25519 + AES-GCM",
+                text = "iLing Native v2.7 • X25519 + Ed25519 + AES-GCM",
                 color = IlingColors.TextMuted.copy(alpha = 0.7f),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace

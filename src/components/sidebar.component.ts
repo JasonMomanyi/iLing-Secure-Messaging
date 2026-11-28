@@ -129,7 +129,10 @@ import { TransportMode } from '../services/transport.service';
       <div class="p-2.5 border-t border-dark-divider bg-dark-sidebar space-y-2">
         <a [href]="store.premiumSvc.developer.latestReleaseUrl" target="_blank" rel="noopener noreferrer"
            class="w-full py-2 px-3 rounded-lg bg-[#23A559]/15 hover:bg-[#23A559]/25 border border-[#23A559]/40 text-[#34D399] text-xs font-bold flex items-center justify-between transition-colors">
-          <span>Download Android App</span>
+          <span class="flex items-center gap-2">
+            <img src="logo-dark.png" alt="iLing" class="w-4 h-4 object-contain">
+            <span>Download Android App</span>
+          </span>
           <span class="text-[10px] font-mono">Latest APK ↗</span>
         </a>
         <div class="flex items-center justify-between text-[10px] text-gray-500 font-mono px-0.5">

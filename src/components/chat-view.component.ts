@@ -140,7 +140,7 @@ import { Contact, Message, StoreService } from '../services/store.service';
       }
     } @else {
       <div class="h-full flex flex-col items-center justify-center text-gray-400 bg-dark-bg p-8 text-center space-y-4">
-        <div class="w-20 h-20 rounded-full bg-dark-surface flex items-center justify-center border border-dark-input text-2xl font-bold text-ephemeral">iL</div>
+        <img [src]="store.premiumSvc.isPro() ? 'logo-pro.png' : 'logo-dark.png'" alt="iLing Shield" class="w-24 h-24 rounded-2xl object-contain">
         <div>
           <h3 class="text-lg font-bold text-gray-200 mb-1">No active secure channel</h3>
           <p class="text-xs text-gray-400 max-w-sm">Pair a second device from the sidebar ("+ Pair Device") or select a contact/group to start encrypted 2-way communication.</p>

@@ -19,6 +19,13 @@
             "browser": "main.ts",
             "index": "index.html",
             "tsConfig": "tsconfig.json",
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "public",
+                "output": "."
+              }
+            ],
             "allowedCommonJsDependencies": [
               "jsqr",
               "qrcode"
