@@ -831,7 +831,7 @@ fun ConversationsScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "iLing Native v2.9 • $telegramRefCode",
+                    text = "iLing Native v${com.iling.messenger.BuildConfig.VERSION_NAME} • $telegramRefCode",
                     color = IlingColors.TextMuted.copy(alpha = 0.75f),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace

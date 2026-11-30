@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.iling.messenger",
+      "sha256_cert_fingerprints": [
+        "EA:A9:50:13:36:98:21:CD:CF:70:D2:6B:8B:25:D0:03:49:2C:8C:87:3C:85:F6:5D:A6:38:A6:69:AE:3F:6A:DD"
+      ]
+    }
+  }
+]

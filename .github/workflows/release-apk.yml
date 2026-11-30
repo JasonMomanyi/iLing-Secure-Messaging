@@ -84,22 +84,23 @@ jobs:
             echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Debug & Release APKs
+      - name: Build Debug, Release APK & Play App Bundle
         env:
           ILING_KEYSTORE_PASSWORD: ${{ secrets.ILING_KEYSTORE_PASSWORD }}
           ILING_KEY_ALIAS: ${{ secrets.ILING_KEY_ALIAS }}
           ILING_KEY_PASSWORD: ${{ secrets.ILING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDebug :app:assembleRelease
+        run: ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease
 
-      - name: Stage Renamed APKs & Checksums
+      - name: Stage Renamed APKs, AAB & Checksums
         run: |
           V="${{ steps.meta.outputs.version }}"
           mkdir -p ../release-artifacts
           cp app/build/outputs/apk/release/*-release.apk "../release-artifacts/iLing-v${V}.apk"
           cp app/build/outputs/apk/debug/*-debug.apk "../release-artifacts/iLing-v${V}-debug.apk"
-          (cd ../release-artifacts && sha256sum "iLing-v${V}.apk" "iLing-v${V}-debug.apk" > SHA256SUMS.txt)
+          cp app/build/outputs/bundle/release/*.aab "../release-artifacts/iLing-v${V}.aab"
+          (cd ../release-artifacts && sha256sum "iLing-v${V}.apk" "iLing-v${V}-debug.apk" "iLing-v${V}.aab" > SHA256SUMS.txt)
 
-      - name: Upload APK Build Artifacts
+      - name: Upload APK & Play Bundle Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: iLing-v${{ steps.meta.outputs.version }}-apks
@@ -115,6 +116,7 @@ jobs:
           prerelease: false
           files: |
             release-artifacts/iLing-v${{ steps.meta.outputs.version }}.apk
+            release-artifacts/iLing-v${{ steps.meta.outputs.version }}.aab
             release-artifacts/iLing-v${{ steps.meta.outputs.version }}-debug.apk
             release-artifacts/SHA256SUMS.txt
           overwrite_files: true
