@@ -57,10 +57,13 @@ import com.iling.messenger.data.DecorationPreset
 import com.iling.messenger.data.DeveloperInfo
 import com.iling.messenger.data.FontStyle
 import com.iling.messenger.data.PrivacyNetworkState
+import com.iling.messenger.data.FeatureCatalog
+import com.iling.messenger.data.FeatureId
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.UserProfileState
 import com.iling.messenger.data.WallpaperPreset
+import com.iling.messenger.privacy.TorProxyUiState
 import com.iling.messenger.ui.components.CommunityIconStrip
 import com.iling.messenger.ui.theme.IlingColors
 
@@ -75,6 +78,7 @@ fun SettingsScreen(
     myRecipientHash: String,
     myPairingUri: String = DeveloperInfo.WEB_ORIGIN,
     telegramRefCode: String = "ILNG-TG-SECURE",
+    torState: TorProxyUiState = TorProxyUiState(),
     onBack: () -> Unit,
     onOpenPro: () -> Unit,
     onUpdateProfile: (name: String, handle: String, status: String, colorHex: Long) -> Unit,
@@ -91,6 +95,11 @@ fun SettingsScreen(
     onSetVaultPin: (String) -> Unit = {},
     onActivateDecoy: () -> Unit = {},
     onRotateIdentity: () -> Unit = {},
+    onOpenTorProxy: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
+    onToggleBrowserHttps: (Boolean) -> Unit = {},
+    onToggleBrowserTrackers: (Boolean) -> Unit = {},
+    onToggleExifScrub: (Boolean) -> Unit = {},
     onExportBackup: (String) -> Result<String>,
     onImportBackup: (String, String) -> Result<Unit>,
     modifier: Modifier = Modifier
@@ -465,6 +474,46 @@ fun SettingsScreen(
                 ) {
                     Text("Save Backup Relay")
                 }
+            }
+
+            // Tor Router & Inbuilt Privacy Browser
+            SettingsSection("TOR ROUTER & PRIVACY BROWSER", Color(0xFFC084FC)) {
+                Text(
+                    text = "Router: ${torState.statusDetail}",
+                    color = IlingColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onOpenTorProxy, modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (FeatureCatalog.isUnlocked(proState, FeatureId.TOR_ONION_ROUTING)) "Tor & Proxy" else "Tor (Pro)",
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f)) {
+                        Text("Privacy Browser", fontSize = 11.sp)
+                    }
+                }
+                PrivacyToggleRow(
+                    title = "HTTPS-Only Browser Upgrade",
+                    subtitle = "Automatically upgrade clearnet http:// links to HTTPS",
+                    checked = privacy.httpsOnlyBrowser,
+                    onCheckedChange = onToggleBrowserHttps
+                )
+                PrivacyToggleRow(
+                    title = "Tracker & Ad Filter (Brave/Focus)",
+                    subtitle = "Blocks analytics, pixels & strips UTM/fbclid tracking query strings",
+                    checked = privacy.trackerBlockBrowser,
+                    onCheckedChange = onToggleBrowserTrackers
+                )
+                PrivacyToggleRow(
+                    title = "Image EXIF Metadata Scrubber (Pro)",
+                    subtitle = "Re-encodes images before encryption to strip GPS & camera tags",
+                    checked = privacy.exifScrubEnabled && FeatureCatalog.isUnlocked(proState, FeatureId.EXIF_IMAGE_SCRUB),
+                    onCheckedChange = { checked ->
+                        if (FeatureCatalog.isUnlocked(proState, FeatureId.EXIF_IMAGE_SCRUB)) onToggleExifScrub(checked) else onOpenPro()
+                    }
+                )
             }
 
             // Community & Releases (Custom Icons Only)

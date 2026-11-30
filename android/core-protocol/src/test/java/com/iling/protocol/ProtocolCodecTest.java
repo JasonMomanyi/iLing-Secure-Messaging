@@ -125,4 +125,21 @@ class ProtocolCodecTest {
         assertEquals(MessageKind.REACTION, opened.getPayload().getKind());
         assertEquals("❤️", opened.getPayload().getBody());
     }
+
+    @Test
+    void fileTransferCodecAndIntegrityValidation() {
+        byte[] sample = "confidential-blueprint-pdf-bytes".getBytes();
+        String wire = FileTransferCodec.encode("../evil\\secret:doc?.pdf", "application/pdf", true, sample);
+        assertTrue(FileTransferCodec.isFilePayload(wire));
+
+        FileTransferCodec.FilePayload decoded = FileTransferCodec.decode(wire);
+        assertEquals(".._evil_secret_doc_.pdf", decoded.getFileName());
+        assertEquals("application/pdf", decoded.getMimeType());
+        assertTrue(decoded.isViewOnce());
+        assertEquals(sample.length, decoded.getSizeBytes());
+        assertArrayEquals(sample, decoded.getBytes());
+
+        String corrupted = wire.substring(0, wire.length() - 2) + "AA";
+        assertThrows(IllegalArgumentException.class, () -> FileTransferCodec.decode(corrupted));
+    }
 }

@@ -14,6 +14,9 @@ export enum MessageKind {
   SCREENSHOT_ALERT = 6,
   HANDSHAKE_HELLO = 7,
   REACTION = 8,
+  PRESENCE_PING = 9,
+  PRESENCE_PONG = 10,
+  FILE_OFFER = 11,
 }
 
 export interface PeerIdentity {
@@ -231,6 +234,57 @@ export class CryptoService {
     } catch {
       return { text: raw, replyToId: '', replyToAlias: '', replyToSnippet: '', silent: false };
     }
+  }
+
+  async encodeFileOffer(fileName: string, mimeType: string, viewOnce: boolean, bytes: Uint8Array): Promise<{ wireBody: string; sha256Hex: string }> {
+    const cleanName = (fileName || 'file.bin').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 100) || 'file.bin';
+    const digest = await crypto.subtle.digest('SHA-256', this.asArrayBuffer(bytes));
+    const sha256Hex = this.toHex(new Uint8Array(digest));
+    const params = new URLSearchParams();
+    params.set('n', cleanName);
+    params.set('m', mimeType || 'application/octet-stream');
+    params.set('s', String(bytes.length));
+    params.set('h', sha256Hex);
+    params.set('v', viewOnce ? '1' : '0');
+    const metaB64 = this.toBase64(new TextEncoder().encode(params.toString()));
+    const dataB64 = this.toBase64(bytes);
+    return { wireBody: `::file1::${metaB64}\n${dataB64}`, sha256Hex };
+  }
+
+  async decodeFileOffer(rawBody: string): Promise<{
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256Hex: string;
+    viewOnce: boolean;
+    bytes: Uint8Array;
+  }> {
+    if (!rawBody || !rawBody.startsWith('::file1::')) {
+      throw new Error('Not a valid file envelope');
+    }
+    const nl = rawBody.indexOf('\n');
+    if (nl < 0) throw new Error('Malformed file header');
+    const metaStr = new TextDecoder().decode(this.fromBase64(rawBody.slice(9, nl)));
+    const params = new URLSearchParams(metaStr);
+    const bytes = this.fromBase64(rawBody.slice(nl + 1).trim());
+    const expectedSize = parseInt(params.get('s') || '-1', 10);
+    if (expectedSize >= 0 && bytes.length !== expectedSize) {
+      throw new Error('File byte length mismatch');
+    }
+    const digest = await crypto.subtle.digest('SHA-256', this.asArrayBuffer(bytes));
+    const actualHash = this.toHex(new Uint8Array(digest));
+    const expectedHash = (params.get('h') || '').toLowerCase();
+    if (expectedHash && expectedHash !== actualHash) {
+      throw new Error('File SHA-256 mismatch');
+    }
+    return {
+      fileName: (params.get('n') || 'file.bin').replace(/[\\/:*?"<>|\r\n]/g, '_'),
+      mimeType: params.get('m') || 'application/octet-stream',
+      sizeBytes: bytes.length,
+      sha256Hex: actualHash,
+      viewOnce: params.get('v') === '1',
+      bytes,
+    };
   }
 
   async getPairingUri(alias: string, handle: string, endpointHint: string): Promise<string> {

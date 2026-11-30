@@ -83,4 +83,8 @@
   @if (showProModal) {
     <app-pro-wallet-modal (close)="showProModal = false"></app-pro-wallet-modal>
   }
+
+  @if (store.browserSvc.isOpen()) {
+    <app-privacy-browser-modal></app-privacy-browser-modal>
+  }
 </div>

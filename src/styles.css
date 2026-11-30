@@ -32,6 +32,37 @@ body {
   100% { background-position: 200% 50%; }
 }
 
+@keyframes flameSweep {
+  0% { transform: translateY(100%); opacity: 0.92; }
+  70% { opacity: 0.96; }
+  100% { transform: translateY(-18%); opacity: 0.15; }
+}
+
+@keyframes fireEmberPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(249, 115, 22, 0.35); transform: scale(1); }
+  50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.72); transform: scale(1.06); }
+}
+
+.fire-btn-glow {
+  animation: fireEmberPulse 1.5s ease-in-out infinite;
+}
+
+.fire-sweep-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(127, 29, 29, 0.95) 0%,
+    rgba(239, 68, 68, 0.9) 35%,
+    rgba(249, 115, 22, 0.85) 68%,
+    rgba(250, 204, 21, 0.6) 86%,
+    transparent 100%
+  );
+  animation: flameSweep 650ms cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
 .magic-shimmer-btn {
   position: relative;
   overflow: hidden;

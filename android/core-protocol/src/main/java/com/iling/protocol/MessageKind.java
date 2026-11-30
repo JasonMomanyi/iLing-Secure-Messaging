@@ -11,7 +11,10 @@ public enum MessageKind {
     BURN_NOTIFY((byte) 5),
     SCREENSHOT_ALERT((byte) 6),
     HANDSHAKE_HELLO((byte) 7),
-    REACTION((byte) 8);
+    REACTION((byte) 8),
+    PRESENCE_PING((byte) 9),
+    PRESENCE_PONG((byte) 10),
+    FILE_OFFER((byte) 11);
 
     private final byte code;
 

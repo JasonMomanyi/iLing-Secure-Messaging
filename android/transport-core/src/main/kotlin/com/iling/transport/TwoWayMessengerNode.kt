@@ -50,6 +50,17 @@ class TwoWayMessengerNode(
         data class BurnNoticeReceived(val targetMessageId: String, val from: PeerIdentity) : NodeEvent
         data class ScreenshotAlertReceived(val groupId: String, val detail: String, val from: PeerIdentity) : NodeEvent
         data class ReactionReceived(val targetMessageId: String, val emoji: String, val from: PeerIdentity) : NodeEvent
+        data class PresencePingReceived(val pingId: String, val from: PeerIdentity, val timestampMs: Long) : NodeEvent
+        data class PresencePongReceived(val pingId: String, val from: PeerIdentity, val rttMs: Long, val timestampMs: Long) : NodeEvent
+        data class FileOfferReceived(
+            val messageId: String,
+            val sender: PeerIdentity,
+            val senderAlias: String,
+            val senderHandle: String,
+            val encodedFileBody: String,
+            val timestampMs: Long,
+            val burnDurationMs: Long
+        ) : NodeEvent
     }
 
     private val outbox = OutboxQueue(1_000L, 30_000L)
@@ -121,6 +132,33 @@ class TwoWayMessengerNode(
         return dispatchWithOutbox(env, now, 120_000L)
     }
 
+    fun sendPresencePing(recipient: PeerIdentity, pingId: String = UUID.randomUUID().toString()): Boolean {
+        val now = System.currentTimeMillis()
+        return sendControl(MessageKind.PRESENCE_PING, recipient, pingId, "", now.toString())
+    }
+
+    fun sendFileOffer(
+        recipient: PeerIdentity,
+        encodedFileBody: String,
+        burnDurationMs: Long,
+        messageId: String = UUID.randomUUID().toString()
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val envelope = ProtocolCodec.sealControlPacket(
+            MessageKind.FILE_OFFER,
+            messageId,
+            identity,
+            recipient,
+            alias,
+            handle,
+            "",
+            encodedFileBody,
+            now,
+            burnDurationMs
+        )
+        return dispatchWithOutbox(envelope, now, burnDurationMs)
+    }
+
     /**
      * Retries queued DTN envelopes and polls inbound envelopes, sending real DELIVERY_ACK back on chat receipts.
      */
@@ -168,6 +206,29 @@ class TwoWayMessengerNode(
                     MessageKind.BURN_NOTIFY -> NodeEvent.BurnNoticeReceived(p.targetMessageId, opened.sender)
                     MessageKind.SCREENSHOT_ALERT -> NodeEvent.ScreenshotAlertReceived(p.groupId, p.body, opened.sender)
                     MessageKind.REACTION -> NodeEvent.ReactionReceived(p.targetMessageId, p.body, opened.sender)
+                    MessageKind.PRESENCE_PING -> {
+                        sendControl(MessageKind.PRESENCE_PONG, opened.sender, p.targetMessageId, "", p.body)
+                        NodeEvent.PresencePingReceived(p.targetMessageId, opened.sender, opened.timestampMs)
+                    }
+                    MessageKind.PRESENCE_PONG -> {
+                        val sentAt = p.body.toLongOrNull() ?: opened.timestampMs
+                        val rtt = (System.currentTimeMillis() - sentAt).coerceAtLeast(1L)
+                        NodeEvent.PresencePongReceived(p.targetMessageId, opened.sender, rtt, System.currentTimeMillis())
+                    }
+                    MessageKind.FILE_OFFER -> {
+                        if (autoSendDeliveryAck) {
+                            sendControl(MessageKind.DELIVERY_ACK, opened.sender, p.targetMessageId)
+                        }
+                        NodeEvent.FileOfferReceived(
+                            p.targetMessageId.ifEmpty { opened.messageId },
+                            opened.sender,
+                            p.senderAlias,
+                            p.senderHandle,
+                            p.body,
+                            opened.timestampMs,
+                            opened.burnDurationMs
+                        )
+                    }
                     MessageKind.HANDSHAKE_HELLO -> null
                 }
                 transport.deleteFromRelay(env.id)

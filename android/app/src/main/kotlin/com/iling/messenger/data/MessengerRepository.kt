@@ -8,7 +8,10 @@ import com.iling.messenger.data.db.ContactEntity
 import com.iling.messenger.data.db.GroupEntity
 import com.iling.messenger.data.db.IlingDatabase
 import com.iling.messenger.data.db.MessageEntity
+import com.iling.messenger.privacy.PrivacyFilterEngine
+import com.iling.messenger.privacy.TorProxyManager
 import com.iling.messenger.security.KeyVaultManager
+import com.iling.protocol.FileTransferCodec
 import com.iling.protocol.GroupPolicyValidator
 import com.iling.protocol.MessageKind
 import com.iling.protocol.PairingUriCodec
@@ -33,9 +36,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class TransportDiagnostics(
     val activeMode: TransportMode = TransportMode.INTERNET_RELAY,
@@ -63,9 +68,11 @@ class MessengerRepository(
         private set
 
     private val relayTransport = BlindDropRelayTransport(preferences.privacy.value.relayUrl)
+    val torProxy = TorProxyManager(appContext, preferences, relayTransport)
     private val lanTransport = LanNsdMeshTransport(appContext, 0)
     private val bleTransport = BleMeshTransport(appContext)
     private val audioTransport = AudioModemAndroidTransport(appContext)
+    private val pendingPongs = ConcurrentHashMap<String, Long>()
 
     private var localRelay: LocalBlindDropRelay? = null
     private val node: TwoWayMessengerNode
@@ -356,6 +363,136 @@ class MessengerRepository(
         return list.takeLast(6).joinToString(",")
     }
 
+    suspend fun ensureSelfNoteContact(): ContactEntity = withContext(Dispatchers.IO) {
+        val me = identity.toPeerIdentity()
+        val existing = db.contactDao().findByHash(me.recipientHash)
+        if (existing != null) return@withContext existing
+        val selfContact = ContactEntity(
+            recipientHash = me.recipientHash,
+            name = "Note to Self",
+            handle = "@self",
+            x25519PublicBase64 = me.x25519PublicBase64,
+            ed25519PublicBase64 = me.ed25519PublicBase64,
+            fingerprint = me.fingerprint,
+            verified = true,
+            status = "online",
+            lastMessage = "E2EE personal vault",
+            lastMessageTime = System.currentTimeMillis()
+        )
+        db.contactDao().upsert(selfContact)
+        selfContact
+    }
+
+    suspend fun verifyPeerResponding(contactHash: String, timeoutMs: Long = 5_500L): Long? = withContext(Dispatchers.IO) {
+        if (contactHash == identity.recipientHash) return@withContext 1L
+        val contact = db.contactDao().findByHash(contactHash) ?: return@withContext null
+        val peer = PeerIdentity.fromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64)
+        registerEndpointHintIfLan(contact)
+        val pingId = UUID.randomUUID().toString()
+        pendingPongs.remove(pingId)
+        val sent = node.sendPresencePing(peer, pingId)
+        if (!sent) return@withContext null
+
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            syncNow()
+            val rtt = pendingPongs.remove(pingId)
+            if (rtt != null) {
+                return@withContext rtt
+            }
+            delay(450L)
+        }
+        null
+    }
+
+    suspend fun sendEncryptedFile(
+        contactHash: String,
+        fileName: String,
+        mimeType: String,
+        rawBytes: ByteArray,
+        burnDurationMs: Long,
+        viewOnce: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pro = preferences.pro.value
+            val maxBytes = FeatureCatalog.maxFileBytes(pro)
+            val useViewOnce = viewOnce && FeatureCatalog.isUnlocked(pro, FeatureId.LARGE_FILE_PRO)
+            val shouldScrubExif = FeatureCatalog.isUnlocked(pro, FeatureId.EXIF_IMAGE_SCRUB) &&
+                preferences.privacy.value.exifScrubEnabled
+
+            val (preparedBytes, cleanMime) = if (shouldScrubExif && mimeType.startsWith("image/", ignoreCase = true)) {
+                PrivacyFilterEngine.scrubImageExifBytes(rawBytes, mimeType)
+            } else {
+                rawBytes to mimeType
+            }
+            if (preparedBytes.size > maxBytes) {
+                val kbLimit = maxBytes / 1024
+                throw IllegalArgumentException(
+                    "File (${preparedBytes.size / 1024} KB) exceeds ${kbLimit} KB tier limit. Upgrade or compress file."
+                )
+            }
+
+            val contact = db.contactDao().findByHash(contactHash)
+                ?: throw IllegalArgumentException("Contact not found")
+            val peer = PeerIdentity.fromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64)
+            registerEndpointHintIfLan(contact)
+
+            val wireBody = FileTransferCodec.encode(fileName, cleanMime, useViewOnce, preparedBytes)
+            val hash = FileTransferCodec.sha256Hex(preparedBytes)
+            val msgId = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val label = if (useViewOnce) "📎 View-Once File: $fileName" else "📎 File: $fileName"
+
+            val entity = MessageEntity(
+                id = msgId,
+                conversationId = contactHash,
+                isGroup = false,
+                senderId = "me",
+                senderAlias = preferences.profile.value.name,
+                text = label,
+                timestampMs = now,
+                expiryDurationMs = burnDurationMs,
+                expiresAtMs = now + burnDurationMs,
+                status = "QUEUED",
+                attachmentName = FileTransferCodec.sanitizeFileName(fileName),
+                attachmentMime = cleanMime,
+                attachmentSize = preparedBytes.size.toLong(),
+                attachmentSha256 = hash,
+                attachmentB64 = CryptoBytes.toBase64(preparedBytes),
+                isViewOnce = useViewOnce
+            )
+            db.messageDao().upsert(entity)
+            db.contactDao().updatePreview(contactHash, label, now)
+
+            val dispatched = node.sendFileOffer(peer, wireBody, burnDurationMs, msgId)
+            db.messageDao().updateStatus(msgId, if (dispatched) "SENT" else "QUEUED")
+            msgId
+        }
+    }
+
+    suspend fun exportOrConsumeAttachment(messageId: String): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val msg = db.messageDao().findById(messageId)
+                ?: throw IllegalStateException("Attachment already burned")
+            if (msg.isBurned || msg.attachmentB64.isBlank()) {
+                throw IllegalStateException("File payload has been burned")
+            }
+            val bytes = CryptoBytes.fromBase64(msg.attachmentB64)
+            val dir = File(appContext.cacheDir, "ephemeral_files").apply { mkdirs() }
+            val outFile = File(dir, "${msg.id.take(8)}_${FileTransferCodec.sanitizeFileName(msg.attachmentName)}")
+            outFile.writeBytes(bytes)
+
+            if (msg.isViewOnce && msg.senderId != "me") {
+                db.messageDao().clearAttachmentPayload(msg.id, "🔥 View-Once file opened & burned.")
+                db.contactDao().findByHash(msg.conversationId)?.let { c ->
+                    val peer = PeerIdentity.fromBase64(c.x25519PublicBase64, c.ed25519PublicBase64)
+                    node.sendControl(MessageKind.BURN_NOTIFY, peer, msg.id)
+                }
+            }
+            outFile
+        }
+    }
+
     suspend fun burnMessage(messageId: String) {
         withContext(Dispatchers.IO) {
             val msg = db.messageDao().findById(messageId)
@@ -366,15 +503,49 @@ class MessengerRepository(
                     node.sendControl(MessageKind.BURN_NOTIFY, peer, messageId)
                 }
             }
-            delay(1500)
+            purgeAttachmentCacheForMessage(messageId)
+            delay(500)
             db.messageDao().deleteById(messageId)
+        }
+    }
+
+    suspend fun burnConversationImmediately(conversationId: String, isGroup: Boolean) {
+        withContext(Dispatchers.IO) {
+            val items = db.messageDao().findByConversation(conversationId)
+            if (!isGroup) {
+                db.contactDao().findByHash(conversationId)?.let { contact ->
+                    val peer = PeerIdentity.fromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64)
+                    for (m in items) {
+                        node.sendControl(MessageKind.BURN_NOTIFY, peer, m.id)
+                    }
+                    db.contactDao().updatePreview(conversationId, "🔥 Chat burned", System.currentTimeMillis())
+                }
+            } else {
+                db.groupDao().updatePreview(conversationId, "🔥 Group burned", System.currentTimeMillis())
+            }
+            for (m in items) {
+                purgeAttachmentCacheForMessage(m.id)
+            }
+            db.messageDao().deleteByConversation(conversationId)
         }
     }
 
     suspend fun wipeAllMessages() {
         withContext(Dispatchers.IO) {
+            purgeAllAttachmentCache()
             db.messageDao().wipeAll()
         }
+    }
+
+    private fun purgeAttachmentCacheForMessage(messageId: String) {
+        val prefix = messageId.take(8)
+        File(appContext.cacheDir, "ephemeral_files").listFiles()?.forEach { f ->
+            if (f.name.startsWith(prefix)) f.delete()
+        }
+    }
+
+    private fun purgeAllAttachmentCache() {
+        File(appContext.cacheDir, "ephemeral_files").deleteRecursively()
     }
 
     suspend fun notifyScreenshotDetected(activeConversationId: String?, isGroup: Boolean) {
@@ -549,6 +720,41 @@ class MessengerRepository(
                         db.messageDao().updateReactions(ev.targetMessageId, toggleReactionCsv(target.reactionsCsv, ev.emoji))
                     }
                 }
+                is TwoWayMessengerNode.NodeEvent.PresencePingReceived -> {
+                    ensureContactExists(ev.from, "Peer ${ev.from.fingerprint.take(4)}", "@peer", "", ev.timestampMs)
+                    db.contactDao().updateLastPong(ev.from.recipientHash, System.currentTimeMillis(), 1L)
+                }
+                is TwoWayMessengerNode.NodeEvent.PresencePongReceived -> {
+                    pendingPongs[ev.pingId] = ev.rttMs
+                    db.contactDao().updateLastPong(ev.from.recipientHash, ev.timestampMs, ev.rttMs)
+                }
+                is TwoWayMessengerNode.NodeEvent.FileOfferReceived -> {
+                    runCatching { FileTransferCodec.decode(ev.encodedFileBody) }.onSuccess { payload ->
+                        val preview = if (payload.isViewOnce) "📎 View-Once: ${payload.fileName}" else "📎 ${payload.fileName}"
+                        ensureContactExists(ev.sender, ev.senderAlias, ev.senderHandle, preview, ev.timestampMs)
+                        db.messageDao().upsert(
+                            MessageEntity(
+                                id = ev.messageId,
+                                conversationId = ev.sender.recipientHash,
+                                isGroup = false,
+                                senderId = ev.sender.recipientHash,
+                                senderAlias = ev.senderAlias.ifEmpty { ev.sender.fingerprint },
+                                text = preview,
+                                timestampMs = ev.timestampMs,
+                                expiryDurationMs = ev.burnDurationMs,
+                                expiresAtMs = System.currentTimeMillis() + ev.burnDurationMs,
+                                status = "READ",
+                                attachmentName = payload.fileName,
+                                attachmentMime = payload.mimeType,
+                                attachmentSize = payload.sizeBytes,
+                                attachmentSha256 = payload.sha256Hex,
+                                attachmentB64 = CryptoBytes.toBase64(payload.bytes),
+                                isViewOnce = payload.isViewOnce
+                            )
+                        )
+                        db.contactDao().updatePreview(ev.sender.recipientHash, preview, ev.timestampMs)
+                    }
+                }
                 is TwoWayMessengerNode.NodeEvent.ScreenshotAlertReceived -> {
                     val convId = ev.groupId.ifEmpty { ev.from.recipientHash }
                     val now = System.currentTimeMillis()
@@ -595,7 +801,9 @@ class MessengerRepository(
     }
 
     suspend fun reapExpiredNow(): Int = withContext(Dispatchers.IO) {
-        db.messageDao().deleteExpired(System.currentTimeMillis())
+        val count = db.messageDao().deleteExpired(System.currentTimeMillis())
+        if (count > 0) purgeAllAttachmentCache()
+        count
     }
 
     private suspend fun ensureContactExists(

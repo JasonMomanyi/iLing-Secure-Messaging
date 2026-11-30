@@ -1,5 +1,7 @@
 package com.iling.messenger
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -8,19 +10,35 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewFeature
 import com.iling.crypto.IdentityKeyPair
+import com.iling.messenger.data.FeatureCatalog
+import com.iling.messenger.data.FeatureId
+import com.iling.messenger.data.ProEntitlementState
+import com.iling.messenger.privacy.PrivacyFilterEngine
+import com.iling.protocol.FileTransferCodec
 import com.iling.protocol.PairingUriCodec
 import com.iling.transport.BlindDropRelayTransport
 import com.iling.transport.LocalBlindDropRelay
+import com.iling.transport.ProxyConfigSpec
 import com.iling.transport.TwoWayMessengerNode
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.torproject.jni.TorService
 
 @RunWith(AndroidJUnit4::class)
 class EndToEndAndroidTest {
@@ -106,5 +124,157 @@ class EndToEndAndroidTest {
         composeRule.onNodeWithText("MY CODE").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("YOUR DEVICE FINGERPRINT").assertIsDisplayed()
+    }
+
+    @Test
+    fun featureSeparationBitmapExifScrubAndTorProxyServiceWorkOnDevice() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<IlingApplication>()
+        val torProxy = app.repository.torProxy
+
+        // Verify Base vs Pro vs Max feature gates on device
+        val freeState = ProEntitlementState()
+        val proState = ProEntitlementState(active = true, tier = "pro", expiresAtMs = System.currentTimeMillis() + 60_000L)
+        val maxState = ProEntitlementState(active = true, tier = "max", expiresAtMs = System.currentTimeMillis() + 60_000L)
+
+        assertTrue(FeatureCatalog.isUnlocked(freeState, FeatureId.LIVE_PING_PONG))
+        assertTrue(FeatureCatalog.isUnlocked(freeState, FeatureId.FIRE_BURN_SWEEP))
+        assertFalse(FeatureCatalog.isUnlocked(freeState, FeatureId.TOR_ONION_ROUTING))
+        assertTrue(FeatureCatalog.isUnlocked(proState, FeatureId.TOR_ONION_ROUTING))
+        assertFalse(FeatureCatalog.isUnlocked(proState, FeatureId.SECRET_VAULT_FOLDER))
+        assertTrue(FeatureCatalog.isUnlocked(maxState, FeatureId.TOR_CIRCUIT_NEWNYM))
+        assertEquals(FileTransferCodec.MAX_BYTES_FREE, FeatureCatalog.maxFileBytes(freeState))
+        assertEquals(FileTransferCodec.MAX_BYTES_PRO, FeatureCatalog.maxFileBytes(proState))
+        assertEquals(FileTransferCodec.MAX_BYTES_MAX, FeatureCatalog.maxFileBytes(maxState))
+
+        // Verify Android Bitmap-backed EXIF scrubber & privacy URL normalization
+        val srcBitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val rawOut = ByteArrayOutputStream()
+        srcBitmap.compress(Bitmap.CompressFormat.JPEG, 95, rawOut)
+        srcBitmap.recycle()
+
+        val (scrubbedBytes, scrubbedMime) = PrivacyFilterEngine.scrubImageExifBytes(
+            rawOut.toByteArray(),
+            "image/jpeg"
+        )
+        assertEquals("image/jpeg", scrubbedMime)
+        assertNotNull(BitmapFactory.decodeByteArray(scrubbedBytes, 0, scrubbedBytes.size))
+        assertTrue(PrivacyFilterEngine.isOnionUrl("http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion"))
+        assertTrue(PrivacyFilterEngine.isTrackerDomain("https://connect.facebook.net/fbevents.js"))
+        assertEquals(
+            "https://example.com/item?id=9",
+            PrivacyFilterEngine.normalizeBrowserUrl("http://example.com/item?utm_source=x&fbclid=y&id=9", httpsOnly = true, torActive = false)
+        )
+
+        // Verify WebView PROXY_OVERRIDE detection and embedded TorService lifecycle
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            torProxy.refreshWebViewProxySupport()
+        }
+        assertEquals(
+            WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE),
+            torProxy.state.value.webViewProxySupported
+        )
+        try {
+            torProxy.startEmbeddedTor()
+            delay(1500)
+            val torState = torProxy.state.value
+            assertEquals(ProxyConfigSpec.Mode.EMBEDDED_TOR, torState.mode)
+            assertTrue(
+                "Expected embedded Tor STARTING or ON, got ${torState.torStatus} (${torState.statusDetail})",
+                torState.torStatus == TorService.STATUS_STARTING || torState.torStatus == TorService.STATUS_ON
+            )
+        } finally {
+            torProxy.stopEmbeddedTor()
+        }
+        val stopDeadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < stopDeadline && torProxy.state.value.torStatus == TorService.STATUS_STOPPING) {
+            delay(150)
+        }
+        assertEquals(ProxyConfigSpec.Mode.DIRECT, torProxy.state.value.mode)
+        assertTrue(
+            "Expected Tor OFF or STOPPING, got ${torProxy.state.value.torStatus}",
+            torProxy.state.value.torStatus == TorService.STATUS_OFF ||
+                torProxy.state.value.torStatus == TorService.STATUS_STOPPING
+        )
+    }
+
+    @Test
+    fun presencePingPongFileTransferNoteToSelfAndFireBurnWorkOnDevice() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<IlingApplication>()
+        val repo = app.repository
+        repo.torProxy.applyProxyConfiguration(ProxyConfigSpec.Mode.DIRECT, "127.0.0.1", 9050)
+
+        val selfContact = repo.ensureSelfNoteContact()
+        assertEquals(repo.myRecipientHash(), selfContact.recipientHash)
+        assertEquals("Note to Self", selfContact.name)
+
+        LocalBlindDropRelay().use { relay ->
+            val port = relay.start(0)
+            val url = "http://127.0.0.1:$port"
+            repo.updateRelayUrl(url)
+
+            val bobIdentity = IdentityKeyPair.generate()
+            val bobNode = TwoWayMessengerNode(
+                bobIdentity,
+                "Bob File Peer",
+                "@bobfile",
+                BlindDropRelayTransport(url)
+            )
+            bobNode.start()
+
+            val bobEvents = CopyOnWriteArrayList<TwoWayMessengerNode.NodeEvent>()
+            val poller = launch {
+                while (isActive) {
+                    runCatching { bobEvents.addAll(bobNode.syncOnce(true)) }
+                    delay(120)
+                }
+            }
+
+            try {
+                val bobUri = PairingUriCodec.encode("Bob File Peer", "@bobfile", bobIdentity.toPeerIdentity(), url)
+                val bobContact = repo.addContactFromPairingUri(bobUri)
+
+                val pingRtt = repo.verifyPeerResponding(bobContact.recipientHash, 8_000L)
+                assertNotNull("Expected peer presence pong RTT", pingRtt)
+                assertTrue(pingRtt!! >= 0L)
+
+                val fileContent = "Top-secret phone validation attachment".toByteArray(StandardCharsets.UTF_8)
+                val sendRes = repo.sendEncryptedFile(
+                    bobContact.recipientHash,
+                    "phone-check.txt",
+                    "text/plain",
+                    fileContent,
+                    60_000L,
+                    false
+                )
+                assertTrue("Expected encrypted file send success", sendRes.isSuccess)
+
+                var receivedFile: TwoWayMessengerNode.NodeEvent.FileOfferReceived? = null
+                repeat(25) {
+                    receivedFile = bobEvents.filterIsInstance<TwoWayMessengerNode.NodeEvent.FileOfferReceived>().firstOrNull()
+                    if (receivedFile != null) return@repeat
+                    delay(200)
+                }
+                assertNotNull("Expected Bob to receive FILE_OFFER payload", receivedFile)
+                val decoded = FileTransferCodec.decode(receivedFile!!.encodedFileBody)
+                assertEquals("phone-check.txt", decoded.fileName)
+                assertEquals("Top-secret phone validation attachment", String(decoded.bytes, StandardCharsets.UTF_8))
+
+                // Fire burn must wipe local messages immediately and propagate BURN_NOTIFY
+                repo.burnConversationImmediately(bobContact.recipientHash, isGroup = false)
+                val remaining = repo.observeMessages(bobContact.recipientHash).first()
+                assertTrue("Expected Fire Burn to wipe local thread messages", remaining.isEmpty())
+
+                var receivedBurn: TwoWayMessengerNode.NodeEvent.BurnNoticeReceived? = null
+                repeat(20) {
+                    receivedBurn = bobEvents.filterIsInstance<TwoWayMessengerNode.NodeEvent.BurnNoticeReceived>().firstOrNull()
+                    if (receivedBurn != null) return@repeat
+                    delay(200)
+                }
+                assertNotNull("Expected Fire Burn to transmit BURN_NOTIFY to peer", receivedBurn)
+            } finally {
+                poller.cancel()
+                bobNode.stop()
+            }
+        }
     }
 }

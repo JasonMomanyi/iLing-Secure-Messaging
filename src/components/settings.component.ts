@@ -211,6 +211,19 @@ import { CommunityIconsComponent } from './community-icons.component';
                 </div>
               </div>
             </div>
+
+            <div class="p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-sm flex items-center gap-2">
+                  <span>Inbuilt Privacy Browser &amp; EXIF Stripper</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#23A559]/15 text-[#34D399] font-bold">BASE + PRO</span>
+                </div>
+                <div class="text-xs text-gray-400">HTTPS-Only, UTM/tracker strip, instant 🔥 burn &amp; canvas EXIF scrub (Pro+)</div>
+              </div>
+              <button (click)="store.browserSvc.open()" class="watermelon-spring px-3 py-1.5 rounded-lg bg-[#2AABEE] text-white text-xs font-bold">
+                Open Browser
+              </button>
+            </div>
           </div>
         </section>
 

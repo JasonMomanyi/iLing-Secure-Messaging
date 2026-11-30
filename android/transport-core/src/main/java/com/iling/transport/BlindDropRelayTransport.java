@@ -2,11 +2,14 @@ package com.iling.transport;
 
 import com.iling.crypto.SealedEnvelope;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import okhttp3.Dns;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -14,27 +17,57 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * HTTP Blind-Drop client compatible with iLing's Cloudflare Pages / D1 relay (/api/messages)
- * and {@link LocalBlindDropRelay}.
+ * HTTP Blind-Drop client compatible with iLing's Cloudflare Pages / D1 relay (/api/messages),
+ * {@link LocalBlindDropRelay}, Tor SOCKS5/HTTP tunnels, and custom proxies.
  */
 public final class BlindDropRelayTransport implements TransportEngine {
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
 
-    private final OkHttpClient client;
+    private volatile OkHttpClient client;
+    private volatile ProxyConfigSpec proxySpec = ProxyConfigSpec.direct();
     private volatile String baseUrl;
     private volatile boolean running;
 
     public BlindDropRelayTransport(String baseUrl) {
-        this(baseUrl, new OkHttpClient.Builder()
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .writeTimeout(8, TimeUnit.SECONDS)
-                .build());
+        this(baseUrl, buildClient(ProxyConfigSpec.direct()));
     }
 
     public BlindDropRelayTransport(String baseUrl, OkHttpClient client) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.client = client;
+    }
+
+    public void applyProxy(ProxyConfigSpec spec) {
+        ProxyConfigSpec next = spec == null ? ProxyConfigSpec.direct() : spec;
+        if (!next.equals(this.proxySpec)) {
+            this.proxySpec = next;
+            this.client = buildClient(next);
+        }
+    }
+
+    public ProxyConfigSpec getProxySpec() {
+        return proxySpec;
+    }
+
+    private static OkHttpClient buildClient(ProxyConfigSpec spec) {
+        boolean proxied = spec.isProxied();
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectTimeout(proxied ? 14 : 6, TimeUnit.SECONDS)
+                .readTimeout(proxied ? 16 : 8, TimeUnit.SECONDS)
+                .writeTimeout(proxied ? 16 : 8, TimeUnit.SECONDS);
+        if (proxied) {
+            builder.proxy(spec.toJavaProxy());
+            if (spec.getMode() != ProxyConfigSpec.Mode.CUSTOM_HTTP) {
+                // Prevent clearnet local DNS leaks for .onion hidden services on SOCKS5
+                builder.dns(hostname -> {
+                    if (hostname.toLowerCase(Locale.US).endsWith(".onion")) {
+                        return Collections.singletonList(InetAddress.getByAddress(hostname, new byte[]{10, 0, 0, 1}));
+                    }
+                    return Dns.SYSTEM.lookup(hostname);
+                });
+            }
+        }
+        return builder.build();
     }
 
     public void setBaseUrl(String baseUrl) {

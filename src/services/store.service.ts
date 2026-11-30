@@ -1,6 +1,8 @@
 import { Injectable, signal, computed, effect, inject } from '@angular/core';
 import { CryptoService, MessageKind, PeerIdentity } from './crypto.service';
+import { hasFeatureAccess, maxFileBytesForTier } from './feature-catalog';
 import { PremiumService } from './premium.service';
+import { PrivacyBrowserService } from './privacy-browser.service';
 import { TransportService, TransportMode } from './transport.service';
 
 export interface Message {
@@ -20,6 +22,12 @@ export interface Message {
   replyToSnippet?: string;
   silent?: boolean;
   reactions?: string[];
+  attachmentName?: string;
+  attachmentMime?: string;
+  attachmentSize?: number;
+  attachmentSha256?: string;
+  attachmentDataUrl?: string;
+  isViewOnce?: boolean;
 }
 
 export interface Contact {
@@ -87,6 +95,7 @@ export class StoreService {
   private cryptoSvc = inject(CryptoService);
   readonly transportSvc = inject(TransportService);
   readonly premiumSvc = inject(PremiumService);
+  readonly browserSvc = inject(PrivacyBrowserService);
 
   readonly mobileViewState = signal<'list' | 'chat'>('list');
   readonly activeContactId = signal<string | null>(null);
@@ -120,7 +129,11 @@ export class StoreService {
   readonly decoyLockActive = signal<boolean>(false);
   readonly replyTarget = signal<Message | null>(null);
   readonly silentSend = signal<boolean>(false);
+  readonly peerPingStatus = signal<string | null>(null);
+  readonly peerResponding = signal<boolean | null>(null);
+  readonly exifScrubEnabled = signal<boolean>(true);
   readonly telegramRefCode = computed(() => this.premiumSvc.computeTelegramRefCode(this.myFingerprint()));
+  private pendingPongs = new Map<string, number>();
 
   readonly theme = signal<ThemeSettings>(
     this.loadJson<ThemeSettings>(STORAGE_THEME, {
@@ -694,6 +707,40 @@ export class StoreService {
           this.burnMessageLocal(p.targetMessageId);
         } else if (p.kind === MessageKind.REACTION) {
           this.applyReactionLocal(p.targetMessageId, p.body);
+        } else if (p.kind === MessageKind.PRESENCE_PING) {
+          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, '', opened.timestampMs);
+          await this.sendControlAck(MessageKind.PRESENCE_PONG, sender, p.targetMessageId, '', p.body);
+        } else if (p.kind === MessageKind.PRESENCE_PONG) {
+          const sentTs = parseInt(p.body || '0', 10) || opened.timestampMs;
+          const rtt = Math.max(1, Date.now() - sentTs);
+          this.pendingPongs.set(p.targetMessageId, rtt);
+        } else if (p.kind === MessageKind.FILE_OFFER) {
+          const decodedFile = await this.cryptoSvc.decodeFileOffer(p.body);
+          const dataUrl = `data:${decodedFile.mimeType};base64,${this.cryptoSvc.toBase64(decodedFile.bytes)}`;
+          const preview = decodedFile.viewOnce
+            ? `📎 View-Once File: ${decodedFile.fileName}`
+            : `📎 File: ${decodedFile.fileName}`;
+          this.ensurePeerContact(sender, p.senderAlias, p.senderHandle, preview, opened.timestampMs);
+          this.appendInboundMessage({
+            id: opened.messageId,
+            conversationId: sender.recipientHash,
+            isGroup: false,
+            senderId: sender.recipientHash,
+            senderAlias: p.senderAlias || sender.fingerprint,
+            text: preview,
+            timestamp: opened.timestampMs,
+            expiryDuration: opened.burnDurationMs,
+            expiresAt: Date.now() + opened.burnDurationMs,
+            status: 'read',
+            isBurned: false,
+            attachmentName: decodedFile.fileName,
+            attachmentMime: decodedFile.mimeType,
+            attachmentSize: decodedFile.sizeBytes,
+            attachmentSha256: decodedFile.sha256Hex,
+            attachmentDataUrl: dataUrl,
+            isViewOnce: decodedFile.viewOnce,
+          });
+          await this.sendControlAck(MessageKind.DELIVERY_ACK, sender, opened.messageId, '', '');
         } else if (p.kind === MessageKind.SCREENSHOT_ALERT) {
           this.appendInboundMessage({
             id: this.generateUUID(),
@@ -808,6 +855,161 @@ export class StoreService {
 
   wipeAll() {
     this.messages.set([]);
+  }
+
+  async openNoteToSelf() {
+    const id = await this.cryptoSvc.initialize();
+    const existing = this.contacts().find((c) => c.id === id.recipientHash);
+    if (!existing) {
+      this.contacts.update((prev) => [
+        {
+          id: id.recipientHash,
+          name: 'Note to Self',
+          handle: '@self',
+          avatarInitials: 'NS',
+          lastMessage: 'Encrypted personal notes',
+          lastMessageTime: Date.now(),
+          status: 'online',
+          x25519PublicBase64: id.x25519Base64,
+          ed25519PublicBase64: id.ed25519Base64,
+          publicKeyFingerprint: id.fingerprint,
+          verified: true,
+        },
+        ...prev,
+      ]);
+    }
+    this.selectContact(id.recipientHash);
+  }
+
+  async pingActivePeer(): Promise<boolean> {
+    const contact = this.activeContact();
+    if (!contact) return false;
+    if (contact.id === this.myRecipientHash()) {
+      this.peerResponding.set(true);
+      this.peerPingStatus.set('Local Note to Self Ready (1 ms)');
+      return true;
+    }
+    this.peerResponding.set(null);
+    this.peerPingStatus.set('Confirming peer active & responding...');
+    const pingId = this.generateUUID();
+    this.pendingPongs.delete(pingId);
+    const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+    await this.sendControlAck(MessageKind.PRESENCE_PING, peer, pingId, '', String(Date.now()));
+
+    const deadline = Date.now() + 5500;
+    while (Date.now() < deadline) {
+      await this.pollInbox();
+      const rtt = this.pendingPongs.get(pingId);
+      if (rtt !== undefined) {
+        this.pendingPongs.delete(pingId);
+        this.peerResponding.set(true);
+        this.peerPingStatus.set(`Peer online & responding (${rtt} ms RTT)`);
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    this.peerResponding.set(false);
+    this.peerPingStatus.set('No PONG response yet — peer offline or sleeping');
+    return false;
+  }
+
+  async sendEncryptedFile(file: File, expiryMs: number, viewOnce: boolean): Promise<string | null> {
+    const contact = this.activeContact();
+    if (!contact) return 'Select a direct contact first';
+    const tier = this.premiumSvc.activeTier();
+    const maxBytes = maxFileBytesForTier(tier);
+    const allowViewOnce = viewOnce && hasFeatureAccess(tier, 'large_file_pro');
+    const scrub = hasFeatureAccess(tier, 'exif_image_scrub') && this.exifScrubEnabled();
+
+    const prepared = scrub
+      ? await this.browserSvc.scrubImageFile(file)
+      : { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || 'application/octet-stream' };
+
+    if (prepared.bytes.length === 0) return 'Selected file is empty';
+    if (prepared.bytes.length > maxBytes) {
+      return `File (${Math.ceil(prepared.bytes.length / 1024)} KB) exceeds ${Math.floor(maxBytes / 1024)} KB ${tier.toUpperCase()} limit`;
+    }
+
+    const { wireBody, sha256Hex } = await this.cryptoSvc.encodeFileOffer(file.name, prepared.mime, allowViewOnce, prepared.bytes);
+    const dataUrl = `data:${prepared.mime};base64,${this.cryptoSvc.toBase64(prepared.bytes)}`;
+    const msgId = this.generateUUID();
+    const now = Date.now();
+    const label = allowViewOnce ? `📎 View-Once File: ${file.name}` : `📎 File: ${file.name}`;
+
+    this.messages.update((msgs) => [
+      ...msgs,
+      {
+        id: msgId,
+        conversationId: contact.id,
+        isGroup: false,
+        senderId: 'me',
+        senderAlias: this.userProfile().name,
+        text: label,
+        timestamp: now,
+        expiryDuration: expiryMs,
+        expiresAt: now + expiryMs,
+        status: 'queued',
+        isBurned: false,
+        attachmentName: file.name,
+        attachmentMime: prepared.mime,
+        attachmentSize: prepared.bytes.length,
+        attachmentSha256: sha256Hex,
+        attachmentDataUrl: dataUrl,
+        isViewOnce: allowViewOnce,
+      },
+    ]);
+
+    const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+    const env = await this.cryptoSvc.sealPayload(
+      msgId,
+      peer,
+      {
+        kind: MessageKind.FILE_OFFER,
+        targetMessageId: msgId,
+        senderAlias: this.userProfile().name,
+        senderHandle: this.userProfile().handle,
+        groupId: '',
+        groupName: '',
+        groupAdminBurnLimitMs: 0,
+        body: wireBody,
+      },
+      now,
+      expiryMs
+    );
+    const ok = await this.transportSvc.sendEnvelope(this.activeTransport(), env);
+    this.updateMessageStatus(msgId, ok ? 'sent' : 'queued');
+    return null;
+  }
+
+  async consumeAttachment(msg: Message) {
+    if (!msg.attachmentDataUrl) return;
+    const link = document.createElement('a');
+    link.href = msg.attachmentDataUrl;
+    link.download = msg.attachmentName || 'iling-file';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    if (msg.isViewOnce && msg.senderId !== 'me') {
+      await this.burnMessage(msg.id);
+    }
+  }
+
+  async burnConversationImmediately() {
+    const serverId = this.activeServerId();
+    const contactId = this.activeContactId();
+    const targetConvId = serverId || contactId;
+    if (!targetConvId) return;
+    const targetMsgs = this.messages().filter((m) => m.conversationId === targetConvId);
+    if (!serverId && contactId) {
+      const contact = this.contacts().find((c) => c.id === contactId);
+      if (contact) {
+        const peer = this.cryptoSvc.peerFromBase64(contact.x25519PublicBase64, contact.ed25519PublicBase64);
+        for (const m of targetMsgs) {
+          await this.sendControlAck(MessageKind.BURN_NOTIFY, peer, m.id, '', '');
+        }
+      }
+    }
+    this.messages.update((msgs) => msgs.filter((m) => m.conversationId !== targetConvId));
   }
 
   async triggerScreenshotAlert() {

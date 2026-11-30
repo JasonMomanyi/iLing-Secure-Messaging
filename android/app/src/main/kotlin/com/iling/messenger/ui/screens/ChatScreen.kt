@@ -1,11 +1,16 @@
 package com.iling.messenger.ui.screens
 
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -42,16 +48,21 @@ import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,9 +78,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import com.iling.crypto.CryptoBytes
 import com.iling.messenger.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +91,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.iling.messenger.data.FeatureCatalog
+import com.iling.messenger.data.FeatureId
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ThemeState
 import com.iling.messenger.data.UserProfileState
@@ -85,8 +101,11 @@ import com.iling.messenger.data.db.MessageEntity
 import com.iling.messenger.security.ScreenSecurityBridge
 import com.iling.messenger.ui.ActiveConversation
 import com.iling.messenger.ui.IlingViewModel
+import com.iling.messenger.ui.components.AnimatedFireButton
 import com.iling.messenger.ui.components.CommunityIconStrip
+import com.iling.messenger.ui.components.FireBurnSweepOverlay
 import com.iling.messenger.ui.theme.IlingColors
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +122,13 @@ private val BURN_OPTIONS = listOf(
 )
 
 private val QUICK_REACTIONS = listOf("❤️", "👍", "🔥", "🔒", "👀")
+private val URL_EXTRACT_REGEX = Regex("(https?://[^\\s]+|https?://[a-z2-7]{16,56}\\.onion[^\\s]*|[a-z2-7]{16,56}\\.onion[^\\s]*)", RegexOption.IGNORE_CASE)
+
+private data class StagedFileOffer(
+    val name: String,
+    val mimeType: String,
+    val bytes: ByteArray
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -127,13 +153,22 @@ fun ChatScreen(
     replyTarget: MessageEntity? = null,
     silentSend: Boolean = false,
     telegramRefCode: String = "ILNG-TG-SECURE",
+    peerPingStatus: String? = null,
+    peerResponding: Boolean? = null,
     onSetReplyTarget: (MessageEntity?) -> Unit = {},
     onToggleSilentSend: () -> Unit = {},
     onSendReaction: (String, String) -> Unit = { _, _ -> },
     onToggleSecretVault: (String) -> Unit = {},
     onActivateDecoyLock: () -> Unit = {},
+    onPingPeer: () -> Unit = {},
+    onResetPeerPing: () -> Unit = {},
+    onSendFile: (String, String, ByteArray, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onConsumeAttachment: (String, (File, String) -> Unit) -> Unit = { _, _ -> },
+    onBurnConversation: () -> Unit = {},
+    onOpenBrowserUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
 
     if (conversation == null) {
@@ -197,6 +232,46 @@ fun ChatScreen(
         )
     }
     var showBurnMenu by remember { mutableStateOf(false) }
+    var stagedFile by remember { mutableStateOf<StagedFileOffer?>(null) }
+    var stagedViewOnce by remember { mutableStateOf(false) }
+    var isFireBurning by remember { mutableStateOf(false) }
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+
+    val saveDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri: Uri? ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null && src.exists()) {
+            runCatching {
+                context.contentResolver.openOutputStream(destUri)?.use { out ->
+                    src.inputStream().use { inp -> inp.copyTo(out) }
+                }
+            }
+        }
+        runCatching { src?.delete() }
+    }
+
+    val openDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            var fileName = "attachment.bin"
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(idx) ?: fileName
+                }
+            }
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                stagedFile = StagedFileOffer(fileName, mime, bytes)
+                onPingPeer()
+            }
+        }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -299,6 +374,11 @@ fun ChatScreen(
                         )
                     }
                 }
+
+                AnimatedFireButton(
+                    contentDesc = "Fire Burn Chat Immediately",
+                    onClick = { isFireBurning = true }
+                )
 
                 IconButton(
                     onClick = onWipeAll,
@@ -448,6 +528,102 @@ fun ChatScreen(
 
                                 SpoilerMessageText(text = msg.text)
 
+                                if (msg.attachmentName.isNotBlank() && !msg.isBurned && msg.attachmentB64.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    val previewBitmap = remember(msg.id, msg.attachmentB64, msg.isViewOnce) {
+                                        if (!msg.isViewOnce && msg.attachmentMime.startsWith("image/")) {
+                                            runCatching {
+                                                val raw = CryptoBytes.fromBase64(msg.attachmentB64)
+                                                BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+                                            }.getOrNull()
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.Black.copy(alpha = 0.28f))
+                                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (previewBitmap != null) {
+                                            Image(
+                                                bitmap = previewBitmap,
+                                                contentDescription = msg.attachmentName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(140.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                            )
+                                        }
+                                        Text(
+                                            text = "${msg.attachmentName} (${(msg.attachmentSize / 1024L).coerceAtLeast(1L)} KB)",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        )
+                                        if (msg.attachmentSha256.isNotBlank()) {
+                                            Text(
+                                                text = "SHA-256: ${msg.attachmentSha256.take(12)}...",
+                                                color = IlingColors.TextMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.5.sp
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                onConsumeAttachment(msg.id) { outFile, _ ->
+                                                    pendingSaveFile = outFile
+                                                    saveDocLauncher.launch(msg.attachmentName)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                if (msg.isViewOnce) "Open View-Once & Burn 🔥" else "Save Encrypted Copy",
+                                                color = if (msg.isViewOnce) Color(0xFFFF9500) else Color(0xFF38BDF8),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val extractedUrls = remember(msg.text) {
+                                    URL_EXTRACT_REGEX.findAll(msg.text).map { it.value }.distinct().toList()
+                                }
+                                if (extractedUrls.isNotEmpty() && !msg.isBurned) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        extractedUrls.forEach { link ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF7C3AED).copy(alpha = 0.25f))
+                                                    .border(1.dp, Color(0xFFA855F7).copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                                    .clickable { onOpenBrowserUrl(link) }
+                                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                                            ) {
+                                                Icon(Icons.Default.OpenInBrowser, contentDescription = null, tint = Color(0xFFE9D5FF), modifier = Modifier.size(12.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (link.contains(".onion")) "Open .onion in Browser" else "Open in Privacy Browser",
+                                                    color = Color(0xFFE9D5FF),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Spacer(Modifier.height(4.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -547,13 +723,134 @@ fun ChatScreen(
                 }
             }
 
-            // Bottom composer + Reply bar
+            // Bottom composer + Reply bar + Staged File Confirmation Bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(IlingColors.DarkBg)
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
+                stagedFile?.let { file ->
+                    val limitBytes = FeatureCatalog.maxFileBytes(proState)
+                    val overLimit = file.bytes.size > limitBytes
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(IlingColors.DarkSurface)
+                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("📎 ${file.name}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${(file.bytes.size / 1024).coerceAtLeast(1)} KB • Limit ${limitBytes / 1024} KB • Burn ${IlingViewModel.formatDuration(selectedBurnMs)}",
+                                    color = if (overLimit) IlingColors.StateDanger else IlingColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    stagedFile = null
+                                    onResetPeerPing()
+                                },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel file", tint = IlingColors.TextMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+
+                        // Peer Availability Status Pill (Ping/Pong before Transfer)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when (peerResponding) {
+                                        true -> Color(0xFF14532D)
+                                        false -> Color(0xFF7F1D1D)
+                                        null -> Color(0xFF0C4A6E)
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = peerPingStatus ?: "Checking peer readiness...",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Ping",
+                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clickable { onPingPeer() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val canViewOnce = FeatureCatalog.isUnlocked(proState, FeatureId.LARGE_FILE_PRO)
+                                Checkbox(
+                                    checked = stagedViewOnce && canViewOnce,
+                                    onCheckedChange = { checked ->
+                                        if (canViewOnce) stagedViewOnce = checked else onOpenPro()
+                                    }
+                                )
+                                Text(
+                                    if (canViewOnce) "View-Once 🔥" else "View-Once (Pro 🔒)",
+                                    color = IlingColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Button(
+                                enabled = !overLimit && peerResponding == true,
+                                onClick = {
+                                    onSendFile(file.name, file.mimeType, file.bytes, selectedBurnMs, stagedViewOnce)
+                                    stagedFile = null
+                                    stagedViewOnce = false
+                                    onResetPeerPing()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D))
+                            ) {
+                                Text(
+                                    if (peerResponding == true) "Send Burning File" else "Await Peer Pong",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (peerResponding == false && !overLimit) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSendFile(file.name, file.mimeType, file.bytes, selectedBurnMs, stagedViewOnce)
+                                    stagedFile = null
+                                    stagedViewOnce = false
+                                    onResetPeerPing()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Peer Offline — Send Anyway (DTN Queued Burn)", fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+
                 if (replyTarget != null) {
                     Row(
                         modifier = Modifier
@@ -647,6 +944,20 @@ fun ChatScreen(
                         )
                     }
 
+                    if (conversation is ActiveConversation.Direct) {
+                        IconButton(
+                            onClick = { openDocLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AttachFile,
+                                contentDescription = "Attach Burning File",
+                                tint = IlingColors.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
                     Text(
                         text = "||",
                         color = IlingColors.TextMuted,
@@ -711,24 +1022,32 @@ fun ChatScreen(
             }
         }
 
-        // Protocol Mismatch banner
-        if (protocolMismatchMessage != null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 78.dp, start = 16.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(IlingColors.StateDanger)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(protocolMismatchMessage, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            // Protocol Mismatch banner
+            if (protocolMismatchMessage != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 78.dp, start = 16.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(IlingColors.StateDanger)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(protocolMismatchMessage, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
+
+            FireBurnSweepOverlay(
+                burning = isFireBurning,
+                onBurnFinished = {
+                    isFireBurning = false
+                    onBurnConversation()
+                }
+            )
         }
     }
-}
 
 @Composable
 private fun IncognitoComposeInput(

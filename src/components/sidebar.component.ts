@@ -67,12 +67,25 @@ import { CommunityIconsComponent } from './community-icons.component';
       </div>
 
       <!-- New Chat / New Group -->
-      <div class="px-3 pt-1 pb-2 grid grid-cols-2 gap-2">
+      <div class="px-3 pt-1 pb-1.5 grid grid-cols-2 gap-2">
         <button (click)="openAddContact('manual')" class="watermelon-spring flex items-center justify-center gap-2 bg-ephemeral/15 hover:bg-ephemeral/25 border border-ephemeral/35 text-ephemeral-light p-2 rounded-lg text-xs font-bold uppercase">
           + Pair Device
         </button>
         <button (click)="openCreateServer()" class="watermelon-spring flex items-center justify-center gap-2 bg-dark-surface hover:bg-dark-input border border-dark-divider text-gray-200 p-2 rounded-lg text-xs font-bold uppercase">
           + New Group
+        </button>
+      </div>
+
+      <!-- Privacy Tools Strip: Privacy Browser, Tor Info & Signal Note to Self -->
+      <div class="px-3 pb-2 grid grid-cols-3 gap-1.5">
+        <button (click)="store.browserSvc.open()" class="watermelon-spring py-1.5 px-2 rounded-lg bg-dark-surface border border-[#38BDF8]/35 text-[#38BDF8] text-[10px] font-bold truncate">
+          🌐 Browser
+        </button>
+        <button (click)="store.browserSvc.open('http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion')" class="watermelon-spring py-1.5 px-2 rounded-lg bg-dark-surface border border-[#A855F7]/35 text-[#E9D5FF] text-[10px] font-bold truncate">
+          🧅 .onion
+        </button>
+        <button (click)="store.openNoteToSelf()" class="watermelon-spring py-1.5 px-2 rounded-lg bg-dark-surface border border-dark-divider text-[#34D399] text-[10px] font-bold truncate">
+          📝 Note
         </button>
       </div>
 

@@ -20,8 +20,8 @@ android {
         applicationId = "com.iling.messenger"
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.8.0"
+        versionCode = 6
+        versionName = "2.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -119,6 +119,8 @@ dependencies {
 
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.webkit)
+    implementation(libs.tor.android)
 
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

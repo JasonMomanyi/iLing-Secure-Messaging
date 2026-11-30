@@ -16,7 +16,9 @@ data class ContactEntity(
     val lastMessage: String = "",
     val lastMessageTime: Long = 0L,
     val endpointHint: String = "",
-    val isSecretVault: Boolean = false
+    val isSecretVault: Boolean = false,
+    val lastPongAtMs: Long = 0L,
+    val lastPongRttMs: Long = 0L
 ) {
     val initials: String
         get() = name.trim().split(Regex("\\s+"))
@@ -59,5 +61,11 @@ data class MessageEntity(
     val replyToAlias: String = "",
     val replyToSnippet: String = "",
     val isSilent: Boolean = false,
-    val reactionsCsv: String = ""
+    val reactionsCsv: String = "",
+    val attachmentName: String = "",
+    val attachmentMime: String = "",
+    val attachmentSize: Long = 0L,
+    val attachmentSha256: String = "",
+    val attachmentB64: String = "",
+    val isViewOnce: Boolean = false
 )

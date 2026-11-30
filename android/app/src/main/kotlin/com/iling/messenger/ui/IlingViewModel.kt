@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.iling.messenger.IlingApplication
 import com.iling.messenger.data.AccentPreset
 import com.iling.messenger.data.DecorationPreset
+import com.iling.messenger.data.FeatureCatalog
+import com.iling.messenger.data.FeatureId
 import com.iling.messenger.data.FontStyle
 import com.iling.messenger.data.PremiumBillingManager
 import com.iling.messenger.data.PrivacyNetworkState
@@ -20,7 +22,10 @@ import com.iling.messenger.data.WallpaperPreset
 import com.iling.messenger.data.db.ContactEntity
 import com.iling.messenger.data.db.GroupEntity
 import com.iling.messenger.data.db.MessageEntity
+import com.iling.messenger.privacy.TorProxyUiState
+import com.iling.transport.ProxyConfigSpec
 import com.iling.transport.TransportMode
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -55,6 +60,7 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     val proState: StateFlow<ProEntitlementState> = prefs.pro
     val diagnostics: StateFlow<TransportDiagnostics> = repo.diagnostics
     val screenshotAlert: StateFlow<Boolean> = repo.screenshotAlert
+    val torProxyState: StateFlow<TorProxyUiState> = repo.torProxy.state
 
     private val _showProDialog = MutableStateFlow(false)
     val showProDialog: StateFlow<Boolean> = _showProDialog.asStateFlow()
@@ -119,6 +125,18 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _verifyingContact = MutableStateFlow<ContactEntity?>(null)
     val verifyingContact: StateFlow<ContactEntity?> = _verifyingContact.asStateFlow()
+
+    private val _showTorProxySheet = MutableStateFlow(false)
+    val showTorProxySheet: StateFlow<Boolean> = _showTorProxySheet.asStateFlow()
+
+    private val _browserUrl = MutableStateFlow<String?>(null)
+    val browserUrl: StateFlow<String?> = _browserUrl.asStateFlow()
+
+    private val _peerPingStatus = MutableStateFlow<String?>(null)
+    val peerPingStatus: StateFlow<String?> = _peerPingStatus.asStateFlow()
+
+    private val _peerResponding = MutableStateFlow<Boolean?>(null)
+    val peerResponding: StateFlow<Boolean?> = _peerResponding.asStateFlow()
 
     private val _protocolMismatchMessage = MutableStateFlow<String?>(null)
     val protocolMismatchMessage: StateFlow<String?> = _protocolMismatchMessage.asStateFlow()
@@ -195,7 +213,7 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSilentSend() {
-        if (!prefs.pro.value.isMaxActive) {
+        if (!FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.SILENT_SEND)) {
             setShowProDialog(true)
             return
         }
@@ -203,7 +221,7 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleContactSecretVault(contactHash: String) {
-        if (!prefs.pro.value.isMaxActive) {
+        if (!FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.SECRET_VAULT_FOLDER)) {
             setShowProDialog(true)
             return
         }
@@ -215,13 +233,145 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rotateSessionIdentity() {
-        if (!prefs.pro.value.isMaxActive) {
+        if (!FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.IDENTITY_KEY_ROTATION)) {
             setShowProDialog(true)
             return
         }
         viewModelScope.launch {
             repo.rotateSessionIdentity()
             showToast("Rotated session keys (X25519 + Ed25519)")
+        }
+    }
+
+    fun openNoteToSelf() {
+        viewModelScope.launch {
+            val selfContact = repo.ensureSelfNoteContact()
+            selectContact(selfContact.recipientHash)
+        }
+    }
+
+    fun openPrivacyBrowser(initialUrl: String = "https://duckduckgo.com") {
+        repo.torProxy.refreshWebViewProxySupport()
+        _browserUrl.value = initialUrl
+    }
+
+    fun closePrivacyBrowser() {
+        _browserUrl.value = null
+    }
+
+    fun setShowTorProxySheet(show: Boolean) {
+        if (show) {
+            repo.torProxy.refreshWebViewProxySupport()
+        }
+        _showTorProxySheet.value = show
+    }
+
+    fun applyProxyConfiguration(mode: ProxyConfigSpec.Mode, host: String, port: Int) {
+        if (mode != ProxyConfigSpec.Mode.DIRECT && !FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.CUSTOM_PROXY_ROUTER)) {
+            setShowProDialog(true)
+            return
+        }
+        repo.torProxy.applyProxyConfiguration(mode, host, port)
+        showToast("Updated privacy router: ${mode.name}")
+    }
+
+    fun startEmbeddedTor() {
+        if (!FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.TOR_ONION_ROUTING)) {
+            setShowProDialog(true)
+            return
+        }
+        repo.torProxy.startEmbeddedTor()
+        showToast("Bootstrapping built-in Tor daemon...")
+    }
+
+    fun stopEmbeddedTor() {
+        repo.torProxy.stopEmbeddedTor()
+        showToast("Tor daemon stopped")
+    }
+
+    fun requestNewTorCircuit() {
+        if (!FeatureCatalog.isUnlocked(prefs.pro.value, FeatureId.TOR_CIRCUIT_NEWNYM)) {
+            setShowProDialog(true)
+            return
+        }
+        viewModelScope.launch {
+            val ok = repo.torProxy.requestNewCircuit()
+            showToast(if (ok) "Requested fresh Tor exit circuit" else "Start Tor before renewing circuit")
+        }
+    }
+
+    fun verifyProxyExitIp() {
+        viewModelScope.launch {
+            repo.torProxy.verifyProxyAndExitIp()
+        }
+    }
+
+    fun pingActivePeerAvailability() {
+        val conv = activeConversation.value as? ActiveConversation.Direct ?: return
+        viewModelScope.launch {
+            _peerResponding.value = null
+            _peerPingStatus.value = "Confirming peer active & responding..."
+            val rtt = repo.verifyPeerResponding(conv.contact.recipientHash)
+            if (rtt != null) {
+                _peerResponding.value = true
+                _peerPingStatus.value = "Peer online & responding (${rtt} ms RTT)"
+            } else {
+                _peerResponding.value = false
+                _peerPingStatus.value = "No PONG response yet — peer offline or sleeping"
+            }
+        }
+    }
+
+    fun resetPeerPingStatus() {
+        _peerResponding.value = null
+        _peerPingStatus.value = null
+    }
+
+    fun sendEncryptedFile(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        burnDurationMs: Long,
+        viewOnce: Boolean
+    ) {
+        val conv = activeConversation.value as? ActiveConversation.Direct ?: return
+        viewModelScope.launch {
+            repo.sendEncryptedFile(
+                contactHash = conv.contact.recipientHash,
+                fileName = fileName,
+                mimeType = mimeType,
+                rawBytes = bytes,
+                burnDurationMs = burnDurationMs,
+                viewOnce = viewOnce
+            ).onSuccess {
+                showToast(if (viewOnce) "View-once file encrypted & sent" else "Burning file encrypted & sent")
+            }.onFailure { err ->
+                showToast(err.message ?: "Failed to encrypt file")
+            }
+        }
+    }
+
+    fun exportOrConsumeAttachment(messageId: String, onReady: (File, String) -> Unit) {
+        viewModelScope.launch {
+            repo.exportOrConsumeAttachment(messageId)
+                .onSuccess { file ->
+                    val mime = messages.value.firstOrNull { it.id == messageId }?.attachmentMime ?: "application/octet-stream"
+                    onReady(file, mime)
+                }
+                .onFailure { err ->
+                    showToast(err.message ?: "Attachment unavailable")
+                }
+        }
+    }
+
+    fun burnConversationImmediately() {
+        val conv = activeConversation.value ?: return
+        viewModelScope.launch {
+            when (conv) {
+                is ActiveConversation.Direct -> repo.burnConversationImmediately(conv.contact.recipientHash, false)
+                is ActiveConversation.Group -> repo.burnConversationImmediately(conv.group.id, true)
+            }
+            showToast("Chat & files burned cleanly")
         }
     }
 
@@ -241,6 +391,8 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
         _selectedGroupId.value = null
         _selectedContactHash.value = hash
         _replyTarget.value = null
+        _peerPingStatus.value = null
+        _peerResponding.value = null
         _activePane.value = ActivePane.CHAT
     }
 
@@ -248,6 +400,8 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
         _selectedContactHash.value = null
         _selectedGroupId.value = groupId
         _replyTarget.value = null
+        _peerPingStatus.value = null
+        _peerResponding.value = null
         _activePane.value = ActivePane.CHAT
     }
 
@@ -442,6 +596,9 @@ class IlingViewModel(application: Application) : AndroidViewModel(application) {
     fun setScreenSecurity(enabled: Boolean) = prefs.updatePrivacy { it.copy(screenSecurity = enabled) }
     fun setBiometricLock(enabled: Boolean) = prefs.updatePrivacy { it.copy(biometricLock = enabled) }
     fun setDefaultBurnMs(ms: Long) = prefs.updatePrivacy { it.copy(defaultBurnMs = ms) }
+    fun setBrowserHttpsOnly(enabled: Boolean) = prefs.updatePrivacy { it.copy(httpsOnlyBrowser = enabled) }
+    fun setBrowserTrackerBlock(enabled: Boolean) = prefs.updatePrivacy { it.copy(trackerBlockBrowser = enabled) }
+    fun setExifScrub(enabled: Boolean) = prefs.updatePrivacy { it.copy(exifScrubEnabled = enabled) }
 
     fun exportBackup(passphrase: String): Result<String> = runCatching {
         repo.exportEncryptedIdentityBackup(passphrase)

@@ -28,6 +28,10 @@ export const PROTOCOL_FRAMES: readonly ProtocolFrameSpec[] = [
   { code: 5, name: 'BURN_NOTIFY', requiresSignature: true, maxPayloadBytes: 2048, defaultTtlMs: 120000 },
   { code: 6, name: 'SCREENSHOT_ALERT', requiresSignature: true, maxPayloadBytes: 4096, defaultTtlMs: 30000 },
   { code: 7, name: 'HANDSHAKE_HELLO', requiresSignature: true, maxPayloadBytes: 4096, defaultTtlMs: 60000 },
+  { code: 8, name: 'REACTION', requiresSignature: true, maxPayloadBytes: 1024, defaultTtlMs: 600000 },
+  { code: 9, name: 'PRESENCE_PING', requiresSignature: true, maxPayloadBytes: 1024, defaultTtlMs: 30000 },
+  { code: 10, name: 'PRESENCE_PONG', requiresSignature: true, maxPayloadBytes: 1024, defaultTtlMs: 30000 },
+  { code: 11, name: 'FILE_OFFER', requiresSignature: true, maxPayloadBytes: 655360, defaultTtlMs: 3600000 },
 ];
 
 export function resolveFrameSpec(code: number): ProtocolFrameSpec | undefined {

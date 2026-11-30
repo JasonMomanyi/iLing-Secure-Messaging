@@ -28,6 +28,9 @@ interface ContactDao {
 
     @Query("UPDATE contacts SET isSecretVault = :vault WHERE recipientHash = :hash")
     suspend fun setSecretVault(hash: String, vault: Boolean)
+
+    @Query("UPDATE contacts SET lastPongAtMs = :ts, lastPongRttMs = :rttMs WHERE recipientHash = :hash")
+    suspend fun updateLastPong(hash: String, ts: Long, rttMs: Long)
 }
 
 @Dao
@@ -70,6 +73,15 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId")
+    suspend fun findByConversation(conversationId: String): List<MessageEntity>
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteByConversation(conversationId: String)
+
+    @Query("UPDATE messages SET attachmentB64 = '', text = :burnedText, isBurned = 1 WHERE id = :id")
+    suspend fun clearAttachmentPayload(id: String, burnedText: String)
 
     @Query("DELETE FROM messages WHERE expiresAtMs <= :nowMs")
     suspend fun deleteExpired(nowMs: Long): Int

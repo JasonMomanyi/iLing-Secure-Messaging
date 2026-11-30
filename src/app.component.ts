@@ -6,11 +6,20 @@ import { SidebarComponent } from './components/sidebar.component';
 import { SettingsComponent } from './components/settings.component';
 import { GuideComponent } from './components/guide.component';
 import { ProWalletModalComponent } from './components/pro-wallet-modal.component';
+import { PrivacyBrowserModalComponent } from './components/privacy-browser-modal.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, ChatViewComponent, SidebarComponent, SettingsComponent, GuideComponent, ProWalletModalComponent],
+  imports: [
+    CommonModule,
+    ChatViewComponent,
+    SidebarComponent,
+    SettingsComponent,
+    GuideComponent,
+    ProWalletModalComponent,
+    PrivacyBrowserModalComponent,
+  ],
   templateUrl: './app.component.html',
   styles: [],
 })

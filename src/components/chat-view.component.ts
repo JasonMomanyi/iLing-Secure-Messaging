@@ -56,14 +56,22 @@ import { CommunityIconsComponent } from './community-icons.component';
                 {{ context.contact.verified ? '✓ Verified' : 'Verify Keys' }}
               </button>
             }
+            <button (click)="triggerFireBurn()" title="Burn Chat Immediately"
+                    class="fire-btn-glow px-2 py-1 rounded-lg bg-[#EF4444]/15 border border-[#F97316]/50 text-[#FDBA74] text-xs font-bold">
+              🔥
+            </button>
             <button class="text-gray-400 hover:text-state-danger" title="Wipe All" (click)="store.wipeAll()">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
             </button>
           </div>
         </header>
 
-        <!-- Telegram-Style Asymmetric Messages -->
-        <div #scrollContainer class="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-hide" [ngClass]="store.theme().wallpaper">
+        <!-- Telegram-Style Asymmetric Messages + Fire Sweep -->
+        <div class="relative flex-1 overflow-hidden flex flex-col">
+          @if (fireBurning()) {
+            <div class="fire-sweep-overlay"></div>
+          }
+          <div #scrollContainer class="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-hide" [ngClass]="store.theme().wallpaper">
           <div class="mt-3 mb-5 px-2 text-center">
             <div class="w-12 h-12 mx-auto rounded-full bg-dark-surface flex items-center justify-center text-lg font-bold text-white mb-2 ring-2 ring-[#2AABEE]/30">{{ context.initials }}</div>
             <h1 class="text-base font-bold text-white">{{ context.name }}</h1>
@@ -111,6 +119,36 @@ import { CommunityIconsComponent } from './community-icons.component';
                     }
                   </div>
 
+                  @if (msg.attachmentName && !msg.isBurned && msg.attachmentDataUrl) {
+                    <div class="mt-2 p-2.5 rounded-xl bg-black/30 border border-[#38BDF8]/35 space-y-2 max-w-[260px]">
+                      @if (!msg.isViewOnce && msg.attachmentMime?.startsWith('image/')) {
+                        <img [src]="msg.attachmentDataUrl" [alt]="msg.attachmentName" class="w-full max-h-40 object-cover rounded-lg">
+                      }
+                      <div class="text-xs font-bold text-white truncate">{{ msg.attachmentName }}</div>
+                      <div class="text-[10px] font-mono text-gray-400">
+                        {{ formatFileKb(msg.attachmentSize || 0) }} • SHA256 {{ (msg.attachmentSha256 || '').slice(0, 10) }}...
+                      </div>
+                      <button (click)="store.consumeAttachment(msg)"
+                              class="w-full py-1.5 rounded-lg text-[11px] font-bold border transition-colors"
+                              [ngClass]="msg.isViewOnce ? 'bg-[#EF4444]/15 border-[#F97316]/50 text-[#FDBA74]' : 'bg-[#2AABEE]/15 border-[#2AABEE]/40 text-[#38BDF8]'">
+                        {{ msg.isViewOnce ? 'Open View-Once & Burn 🔥' : 'Save Encrypted File' }}
+                      </button>
+                    </div>
+                  }
+
+                  @if (extractLinks(msg.text); as links) {
+                    @if (links.length > 0 && !msg.isBurned) {
+                      <div class="flex flex-wrap gap-1.5 mt-1.5">
+                        @for (lnk of links; track lnk) {
+                          <button (click)="store.browserSvc.open(lnk)"
+                                  class="px-2 py-0.5 rounded-lg bg-[#7C3AED]/20 border border-[#A855F7]/45 text-[#E9D5FF] text-[10px] font-bold hover:bg-[#7C3AED]/30">
+                            {{ store.browserSvc.isOnionUrl(lnk) ? '🧅 Open .onion' : '🌐 Privacy Browser' }}
+                          </button>
+                        }
+                      </div>
+                    }
+                  }
+
                   <div class="mt-1 flex items-center justify-end gap-1.5 text-[10px] font-mono"
                        [ngClass]="msg.senderId === 'me' ? 'text-[#93C5FD]' : 'text-gray-400'">
                     @if (msg.silent) {
@@ -149,10 +187,52 @@ import { CommunityIconsComponent } from './community-icons.component';
               }
             </div>
           }
+          </div>
         </div>
 
-        <!-- Composer + Reply Bar -->
+        <!-- Composer + Reply Bar + Staged Burning File -->
         <div class="p-3 bg-dark-bg flex-shrink-0 space-y-2 border-t border-dark-divider/50">
+          @if (stagedFile(); as sf) {
+            <div class="p-3 rounded-xl bg-dark-surface border border-[#38BDF8]/40 space-y-2 blur-fade-enter">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-white truncate">📎 {{ sf.name }}</div>
+                  <div class="text-[10px] text-gray-400">
+                    {{ formatFileKb(sf.size) }} • Tier limit {{ currentMaxFileKb() }} KB
+                  </div>
+                </div>
+                <button (click)="clearStagedFile()" class="text-gray-400 hover:text-white text-xs px-1">✕</button>
+              </div>
+
+              <div class="px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between"
+                   [ngClass]="store.peerResponding() === true ? 'bg-[#14532D] text-[#86EFAC]' : (store.peerResponding() === false ? 'bg-[#7F1D1D] text-[#FCA5A5]' : 'bg-[#0C4A6E] text-[#BAE6FD]')">
+                <span>{{ store.peerPingStatus() || 'Confirming peer online...' }}</span>
+                <button (click)="store.pingActivePeer()" class="font-bold underline ml-2">Ping</button>
+              </div>
+
+              @if (fileSendError()) {
+                <div class="text-[11px] text-state-danger font-bold">{{ fileSendError() }}</div>
+              }
+
+              <div class="flex items-center justify-between gap-2">
+                <label class="flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
+                  <input type="checkbox" [checked]="stagedViewOnce() && canViewOnce()" (change)="toggleViewOnce($event)">
+                  <span>{{ canViewOnce() ? 'View-Once 🔥' : 'View-Once (Pro 🔒)' }}</span>
+                </label>
+                <div class="flex gap-1.5">
+                  @if (store.peerResponding() === false) {
+                    <button (click)="sendStagedFile()" class="px-2.5 py-1.5 rounded-lg bg-dark-bg border border-dark-input text-[10px] text-gray-300 font-bold">
+                      Queue Offline
+                    </button>
+                  }
+                  <button (click)="sendStagedFile()" [disabled]="store.peerResponding() !== true"
+                          class="px-3 py-1.5 rounded-lg bg-[#16A34A] disabled:opacity-45 text-white text-xs font-bold">
+                    Send Burning File
+                  </button>
+                </div>
+              </div>
+            </div>
+          }
           @if (store.replyTarget(); as rt) {
             <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-dark-surface border-l-4 border-[#2AABEE] blur-fade-enter">
               <div class="min-w-0">
@@ -178,6 +258,11 @@ import { CommunityIconsComponent } from './community-icons.component';
                     [ngClass]="store.silentSend() && store.premiumSvc.isMax() ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : 'text-gray-400 hover:text-white'">
               {{ store.silentSend() && store.premiumSvc.isMax() ? '🔇' : '🔔' }}
             </button>
+            @if (context.contact) {
+              <input #fileInput type="file" hidden (change)="onFilePicked($event)">
+              <button (click)="fileInput.click()" title="Attach Burning File (Ping Verified)"
+                      class="px-1.5 py-1 rounded text-xs text-gray-300 hover:text-white">📎</button>
+            }
             <button (click)="wrapSpoiler()" title="Wrap ||spoiler||" class="px-1.5 py-1 rounded text-[11px] font-mono text-gray-400 hover:text-white">||</button>
             <input [(ngModel)]="messageText" (keydown.enter)="onEnter($event)" placeholder="Encrypted message to {{ context.name }}"
                    class="flex-1 bg-transparent text-gray-100 placeholder-gray-500 outline-none text-sm min-w-0" autocomplete="off" spellcheck="false">
@@ -235,7 +320,76 @@ export class ChatViewComponent implements AfterViewChecked {
   verifyingContact = signal<Contact | null>(null);
   safetyNumberText = signal('');
   revealedSpoilers = signal<Set<string>>(new Set());
+  fireBurning = signal(false);
+  stagedFile = signal<File | null>(null);
+  stagedViewOnce = signal(false);
+  fileSendError = signal('');
   readonly quickReactions = ['❤️', '👍', '🔥', '🔒', '⚡', '👀'];
+
+  triggerFireBurn() {
+    this.fireBurning.set(true);
+    setTimeout(async () => {
+      await this.store.burnConversationImmediately();
+      this.fireBurning.set(false);
+    }, 640);
+  }
+
+  onFilePicked(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    this.fileSendError.set('');
+    this.stagedFile.set(f);
+    this.store.pingActivePeer();
+  }
+
+  clearStagedFile() {
+    this.stagedFile.set(null);
+    this.fileSendError.set('');
+    this.store.peerPingStatus.set(null);
+    this.store.peerResponding.set(null);
+  }
+
+  canViewOnce(): boolean {
+    return this.store.premiumSvc.isPro();
+  }
+
+  toggleViewOnce(ev: Event) {
+    const checked = (ev.target as HTMLInputElement).checked;
+    if (!this.canViewOnce()) {
+      (ev.target as HTMLInputElement).checked = false;
+      this.openPro.emit();
+      return;
+    }
+    this.stagedViewOnce.set(checked);
+  }
+
+  currentMaxFileKb(): number {
+    const tier = this.store.premiumSvc.activeTier();
+    return tier === 'max' ? 640 : tier === 'pro' ? 384 : 128;
+  }
+
+  async sendStagedFile() {
+    const f = this.stagedFile();
+    if (!f) return;
+    const expiryMs = parseInt(this.expirySelection, 10);
+    const err = await this.store.sendEncryptedFile(f, expiryMs, this.stagedViewOnce());
+    if (err) {
+      this.fileSendError.set(err);
+      return;
+    }
+    this.clearStagedFile();
+  }
+
+  formatFileKb(bytes: number): string {
+    return `${Math.max(1, Math.ceil(bytes / 1024))} KB`;
+  }
+
+  extractLinks(text: string): string[] {
+    const m = text.match(/(https?:\/\/[^\s]+|[a-z2-7]{16,56}\.onion[^\s]*)/gi);
+    return m ? Array.from(new Set(m)) : [];
+  }
 
   telegramShareHref(): string {
     const url = typeof window !== 'undefined' ? window.location.origin : 'https://iling-secure-v1.pages.dev';

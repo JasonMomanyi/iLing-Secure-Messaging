@@ -26,9 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -104,6 +107,10 @@ fun ConversationsScreen(
     onSearchQueryChange: (String) -> Unit = {},
     onSelectFolder: (String) -> Unit = {},
     onUnlockVault: (String) -> Boolean = { true },
+    torActive: Boolean = false,
+    onOpenTorProxy: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
+    onOpenNoteToSelf: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -402,6 +409,74 @@ fun ConversationsScreen(
                     }
                     Spacer(Modifier.width(7.dp))
                     Text("NEW GROUP", color = IlingColors.TextSecondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Privacy Tools Row: Tor/Proxy Router, Inbuilt Privacy Browser, Signal Note-to-Self
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                onClick = onOpenTorProxy,
+                shape = RoundedCornerShape(8.dp),
+                color = if (torActive) Color(0xFF7C3AED).copy(alpha = 0.22f) else IlingColors.DarkSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, if (torActive) Color(0xFFA855F7) else IlingColors.DarkDivider, RoundedCornerShape(8.dp))
+                    .testTag("btn_tor_proxy")
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.VpnLock, contentDescription = null, tint = if (torActive) Color(0xFFE9D5FF) else Color(0xFFC084FC), modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (torActive) "Tor ON" else "Tor/Proxy", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+
+            Surface(
+                onClick = onOpenBrowser,
+                shape = RoundedCornerShape(8.dp),
+                color = IlingColors.DarkSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .testTag("btn_privacy_browser")
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Browser", color = Color(0xFF38BDF8), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+
+            Surface(
+                onClick = onOpenNoteToSelf,
+                shape = RoundedCornerShape(8.dp),
+                color = IlingColors.DarkSurface,
+                modifier = Modifier
+                    .weight(0.95f)
+                    .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(8.dp))
+                    .testTag("btn_note_to_self")
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.EditNote, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Note", color = Color(0xFF34D399), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
@@ -756,7 +831,7 @@ fun ConversationsScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "iLing Native v2.8 • $telegramRefCode",
+                    text = "iLing Native v2.9 • $telegramRefCode",
                     color = IlingColors.TextMuted.copy(alpha = 0.75f),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace

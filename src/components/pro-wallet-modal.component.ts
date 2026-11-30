@@ -1,6 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { FEATURE_CATALOG } from '../services/feature-catalog';
 import { PremiumService } from '../services/premium.service';
 import { StoreService } from '../services/store.service';
 import { CommunityIconsComponent } from './community-icons.component';
@@ -96,6 +97,16 @@ import { CommunityIconsComponent } from './community-icons.component';
                   </ul>
                 </button>
               }
+            </div>
+
+            <!-- Base Core Included Features vs Premium Separation -->
+            <div class="p-3.5 rounded-xl bg-dark-surface border border-dark-input space-y-1.5">
+              <div class="text-[11px] font-bold text-[#34D399] uppercase tracking-wider">Always Included Free in Base Core</div>
+              <div class="grid sm:grid-cols-2 gap-1 text-[11px] text-gray-400">
+                @for (bf of baseFeatures; track bf.id) {
+                  <div>✓ {{ bf.title }}</div>
+                }
+              </div>
             </div>
 
             <!-- M-Pesa STK Push Box -->
@@ -227,6 +238,7 @@ export class ProWalletModalComponent implements OnInit, OnDestroy {
   close = output<void>();
   premium = inject(PremiumService);
   private store = inject(StoreService);
+  readonly baseFeatures = FEATURE_CATALOG.filter((f) => f.tier === 'free');
 
   tab = signal<'upgrade' | 'restore' | 'support'>('upgrade');
   selectedTier = signal<'pro' | 'max'>('pro');

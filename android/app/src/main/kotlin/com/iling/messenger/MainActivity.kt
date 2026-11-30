@@ -57,12 +57,15 @@ import com.iling.messenger.ui.screens.ChatScreen
 import com.iling.messenger.ui.screens.ConversationsScreen
 import com.iling.messenger.ui.screens.CreateGroupDialog
 import com.iling.messenger.ui.screens.OnboardingGuideDialog
+import com.iling.messenger.ui.screens.PrivacyBrowserDialog
 import com.iling.messenger.ui.screens.ProWalletDialog
 import com.iling.messenger.ui.screens.SettingsScreen
+import com.iling.messenger.ui.screens.TorProxySheet
 import com.iling.messenger.ui.screens.TransportNetworkDialog
 import com.iling.messenger.ui.screens.VerifySafetyNumberDialog
 import com.iling.messenger.ui.theme.IlingColors
 import com.iling.messenger.ui.theme.IlingTheme
+import org.torproject.jni.TorService
 
 class MainActivity : AppCompatActivity() {
     private val viewModel: IlingViewModel by viewModels()
@@ -216,6 +219,12 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
     val decoyLockActive by viewModel.decoyLockActive.collectAsStateWithLifecycle()
     val replyTarget by viewModel.replyTarget.collectAsStateWithLifecycle()
     val silentSend by viewModel.silentSend.collectAsStateWithLifecycle()
+    val torProxyState by viewModel.torProxyState.collectAsStateWithLifecycle()
+    val showTorProxySheet by viewModel.showTorProxySheet.collectAsStateWithLifecycle()
+    val browserUrl by viewModel.browserUrl.collectAsStateWithLifecycle()
+    val peerPingStatus by viewModel.peerPingStatus.collectAsStateWithLifecycle()
+    val peerResponding by viewModel.peerResponding.collectAsStateWithLifecycle()
+    val isTorActive = torProxyState.torStatus == TorService.STATUS_ON && torProxyState.torSocksPort > 0
     val showAddContact by viewModel.showAddContact.collectAsStateWithLifecycle()
     val pendingPairingUri by viewModel.pendingPairingUri.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroup.collectAsStateWithLifecycle()
@@ -275,6 +284,10 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onSearchQueryChange = viewModel::setSearchQuery,
                         onSelectFolder = viewModel::selectFolder,
                         onUnlockVault = viewModel::unlockVaultWithPin,
+                        torActive = isTorActive,
+                        onOpenTorProxy = { viewModel.setShowTorProxySheet(true) },
+                        onOpenBrowser = { viewModel.openPrivacyBrowser() },
+                        onOpenNoteToSelf = viewModel::openNoteToSelf,
                         modifier = Modifier
                             .width(320.dp)
                             .fillMaxHeight()
@@ -291,6 +304,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 myRecipientHash = viewModel.myRecipientHash(),
                                 myPairingUri = viewModel.myPairingUri(),
                                 telegramRefCode = viewModel.telegramRefCode(),
+                                torState = torProxyState,
                                 onBack = viewModel::backToList,
                                 onOpenPro = { viewModel.setShowProDialog(true) },
                                 onUpdateProfile = viewModel::updateProfile,
@@ -307,6 +321,11 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 onSetVaultPin = viewModel::setVaultPin,
                                 onActivateDecoy = { viewModel.setDecoyLock(true) },
                                 onRotateIdentity = viewModel::rotateSessionIdentity,
+                                onOpenTorProxy = { viewModel.setShowTorProxySheet(true) },
+                                onOpenBrowser = { viewModel.openPrivacyBrowser() },
+                                onToggleBrowserHttps = viewModel::setBrowserHttpsOnly,
+                                onToggleBrowserTrackers = viewModel::setBrowserTrackerBlock,
+                                onToggleExifScrub = viewModel::setExifScrub,
                                 onExportBackup = viewModel::exportBackup,
                                 onImportBackup = viewModel::importBackup
                             )
@@ -332,11 +351,19 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                                 replyTarget = replyTarget,
                                 silentSend = silentSend,
                                 telegramRefCode = viewModel.telegramRefCode(),
+                                peerPingStatus = peerPingStatus,
+                                peerResponding = peerResponding,
                                 onSetReplyTarget = viewModel::setReplyTarget,
                                 onToggleSilentSend = viewModel::toggleSilentSend,
                                 onSendReaction = viewModel::sendReaction,
                                 onToggleSecretVault = viewModel::toggleContactSecretVault,
-                                onActivateDecoyLock = { viewModel.setDecoyLock(true) }
+                                onActivateDecoyLock = { viewModel.setDecoyLock(true) },
+                                onPingPeer = viewModel::pingActivePeerAvailability,
+                                onResetPeerPing = viewModel::resetPeerPingStatus,
+                                onSendFile = viewModel::sendEncryptedFile,
+                                onConsumeAttachment = viewModel::exportOrConsumeAttachment,
+                                onBurnConversation = viewModel::burnConversationImmediately,
+                                onOpenBrowserUrl = viewModel::openPrivacyBrowser
                             )
                         }
                     }
@@ -366,7 +393,11 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         telegramRefCode = viewModel.telegramRefCode(),
                         onSearchQueryChange = viewModel::setSearchQuery,
                         onSelectFolder = viewModel::selectFolder,
-                        onUnlockVault = viewModel::unlockVaultWithPin
+                        onUnlockVault = viewModel::unlockVaultWithPin,
+                        torActive = isTorActive,
+                        onOpenTorProxy = { viewModel.setShowTorProxySheet(true) },
+                        onOpenBrowser = { viewModel.openPrivacyBrowser() },
+                        onOpenNoteToSelf = viewModel::openNoteToSelf
                     )
                     ActivePane.CHAT -> ChatScreen(
                         conversation = activeConv,
@@ -389,11 +420,19 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         replyTarget = replyTarget,
                         silentSend = silentSend,
                         telegramRefCode = viewModel.telegramRefCode(),
+                        peerPingStatus = peerPingStatus,
+                        peerResponding = peerResponding,
                         onSetReplyTarget = viewModel::setReplyTarget,
                         onToggleSilentSend = viewModel::toggleSilentSend,
                         onSendReaction = viewModel::sendReaction,
                         onToggleSecretVault = viewModel::toggleContactSecretVault,
-                        onActivateDecoyLock = { viewModel.setDecoyLock(true) }
+                        onActivateDecoyLock = { viewModel.setDecoyLock(true) },
+                        onPingPeer = viewModel::pingActivePeerAvailability,
+                        onResetPeerPing = viewModel::resetPeerPingStatus,
+                        onSendFile = viewModel::sendEncryptedFile,
+                        onConsumeAttachment = viewModel::exportOrConsumeAttachment,
+                        onBurnConversation = viewModel::burnConversationImmediately,
+                        onOpenBrowserUrl = viewModel::openPrivacyBrowser
                     )
                     ActivePane.SETTINGS -> SettingsScreen(
                         profile = profile,
@@ -404,6 +443,7 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         myRecipientHash = viewModel.myRecipientHash(),
                         myPairingUri = viewModel.myPairingUri(),
                         telegramRefCode = viewModel.telegramRefCode(),
+                        torState = torProxyState,
                         onBack = viewModel::backToList,
                         onOpenPro = { viewModel.setShowProDialog(true) },
                         onUpdateProfile = viewModel::updateProfile,
@@ -420,6 +460,11 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
                         onSetVaultPin = viewModel::setVaultPin,
                         onActivateDecoy = { viewModel.setDecoyLock(true) },
                         onRotateIdentity = viewModel::rotateSessionIdentity,
+                        onOpenTorProxy = { viewModel.setShowTorProxySheet(true) },
+                        onOpenBrowser = { viewModel.openPrivacyBrowser() },
+                        onToggleBrowserHttps = viewModel::setBrowserHttpsOnly,
+                        onToggleBrowserTrackers = viewModel::setBrowserTrackerBlock,
+                        onToggleExifScrub = viewModel::setExifScrub,
                         onExportBackup = viewModel::exportBackup,
                         onImportBackup = viewModel::importBackup
                     )
@@ -530,6 +575,36 @@ private fun IlingRootScreen(viewModel: IlingViewModel) {
             onResetPro = viewModel::resetProPass,
             onShowMessage = viewModel::notifyMessage,
             onDismiss = { viewModel.setShowProDialog(false) }
+        )
+    }
+
+    if (showTorProxySheet) {
+        TorProxySheet(
+            state = torProxyState,
+            isProUnlocked = proState.isProActive,
+            isMaxUnlocked = proState.isMaxActive,
+            onSelectMode = viewModel::applyProxyConfiguration,
+            onStartTor = viewModel::startEmbeddedTor,
+            onStopTor = viewModel::stopEmbeddedTor,
+            onNewTorCircuit = viewModel::requestNewTorCircuit,
+            onVerifyRoute = viewModel::verifyProxyExitIp,
+            onOpenBrowser = { url -> viewModel.openPrivacyBrowser(url) },
+            onOpenPro = { viewModel.setShowProDialog(true) },
+            onDismiss = { viewModel.setShowTorProxySheet(false) }
+        )
+    }
+
+    browserUrl?.let { targetUrl ->
+        PrivacyBrowserDialog(
+            initialUrl = targetUrl,
+            torState = torProxyState,
+            httpsOnly = privacy.httpsOnlyBrowser,
+            trackerBlock = privacy.trackerBlockBrowser,
+            isProUnlocked = proState.isProActive,
+            onStartTor = viewModel::startEmbeddedTor,
+            onOpenProxySheet = { viewModel.setShowTorProxySheet(true) },
+            onOpenPro = { viewModel.setShowProDialog(true) },
+            onDismiss = viewModel::closePrivacyBrowser
         )
     }
 }

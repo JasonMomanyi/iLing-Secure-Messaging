@@ -67,6 +67,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.iling.messenger.R
 import com.iling.messenger.data.DeveloperInfo
+import com.iling.messenger.data.FeatureCatalog
+import com.iling.messenger.data.FeatureTier
 import com.iling.messenger.data.ProEntitlementState
 import com.iling.messenger.data.ProPlan
 import com.iling.messenger.data.StkGatewayStatus
@@ -316,10 +318,27 @@ fun ProWalletDialog(
                                             fontSize = 10.sp
                                         )
                                         Spacer(Modifier.height(4.dp))
-                                        plan.features.forEach { feat ->
-                                            Text("• $feat", color = IlingColors.TextSecondary, fontSize = 10.sp, lineHeight = 13.sp)
+                                        val tier = if (plan == ProPlan.MAX) FeatureTier.MAX else FeatureTier.PRO
+                                        FeatureCatalog.byTier(tier).take(4).forEach { feat ->
+                                            Text("• ${feat.title}", color = IlingColors.TextSecondary, fontSize = 10.sp, lineHeight = 13.sp)
                                         }
                                     }
+                                }
+                            }
+
+                            // Explicit Base vs Premium separation card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(IlingColors.DarkBg)
+                                    .border(1.dp, IlingColors.DarkDivider, RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("Always Included Free in Base Core:", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                FeatureCatalog.byTier(FeatureTier.FREE).forEach { baseFeat ->
+                                    Text("✓ ${baseFeat.title}", color = IlingColors.TextMuted, fontSize = 10.sp)
                                 }
                             }
 

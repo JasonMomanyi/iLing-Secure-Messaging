@@ -79,7 +79,13 @@ data class PrivacyNetworkState(
     val relayUrl: String = "https://iling-secure-v1.pages.dev",
     val backupRelayUrl: String = "",
     val vaultPinHash: String = "",
-    val guideDismissed: Boolean = false
+    val guideDismissed: Boolean = false,
+    val proxyMode: String = "DIRECT",
+    val proxyHost: String = "127.0.0.1",
+    val proxyPort: Int = 9050,
+    val httpsOnlyBrowser: Boolean = true,
+    val trackerBlockBrowser: Boolean = true,
+    val exifScrubEnabled: Boolean = true
 )
 
 data class ProEntitlementState(
@@ -151,6 +157,12 @@ class PreferencesRepository(context: Context) {
             .putString("net_backup_relay_url", next.backupRelayUrl)
             .putString("priv_vault_pin", next.vaultPinHash)
             .putBoolean("guide_dismissed", next.guideDismissed)
+            .putString("net_proxy_mode", next.proxyMode)
+            .putString("net_proxy_host", next.proxyHost)
+            .putInt("net_proxy_port", next.proxyPort)
+            .putBoolean("browser_https_only", next.httpsOnlyBrowser)
+            .putBoolean("browser_tracker_block", next.trackerBlockBrowser)
+            .putBoolean("priv_exif_scrub", next.exifScrubEnabled)
             .apply()
     }
 
@@ -194,7 +206,13 @@ class PreferencesRepository(context: Context) {
             relayUrl = prefs.getString("net_relay_url", "https://iling-secure-v1.pages.dev") ?: "https://iling-secure-v1.pages.dev",
             backupRelayUrl = prefs.getString("net_backup_relay_url", "") ?: "",
             vaultPinHash = prefs.getString("priv_vault_pin", "") ?: "",
-            guideDismissed = prefs.getBoolean("guide_dismissed", false)
+            guideDismissed = prefs.getBoolean("guide_dismissed", false),
+            proxyMode = prefs.getString("net_proxy_mode", "DIRECT") ?: "DIRECT",
+            proxyHost = prefs.getString("net_proxy_host", "127.0.0.1") ?: "127.0.0.1",
+            proxyPort = prefs.getInt("net_proxy_port", 9050),
+            httpsOnlyBrowser = prefs.getBoolean("browser_https_only", true),
+            trackerBlockBrowser = prefs.getBoolean("browser_tracker_block", true),
+            exifScrubEnabled = prefs.getBoolean("priv_exif_scrub", true)
         )
     }
 
